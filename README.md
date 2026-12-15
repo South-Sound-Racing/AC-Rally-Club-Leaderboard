@@ -11,7 +11,16 @@ It runs on GitHub Actions every 10 minutes, so no computer has to stay on and th
 3. Check open cards for the poster's reactions: a conditions emoji, then ✅ to log or ❌ to cancel.
 4. Expire cards older than 14 days.
 5. Once a day, announce new AC Rally updates from Steam.
-6. Redraw changed leaderboards and save `data/times.sql`.
+6. Redraw changed stage leaderboards and save `data/times.sql`.
+7. Update the overall points standings in the leaderboard channel.
+
+## Overall standings
+
+If `LEADERBOARD_CHANNEL_ID` is set, the bot keeps one message in that channel with the overall points race: each stage's fastest three times (any car, any conditions) earn 3, 2 and 1 points. Ties on points go to more 1sts, then 2nds, then 3rds. The message also shows how many stages have times and the latest top three move. `STANDINGS_SIZE` (default 25) caps how many drivers it lists.
+
+## Weather and time of day
+
+Cards ask for the weather and the time of day as reactions. Which weather a stage offers comes from the `weather` column in `stages.csv` (`Dry|Wet|Snow`; blank means `Dry|Wet`). Stages the bot adds on its own offer all three until a mod trims the list.
 
 ## Full guide
 

@@ -27,7 +27,7 @@ from store import KeyError_, Store, new_key  # noqa: E402
 
 KEY = new_key()
 
-GUILD, FORUM, SUBMIT, MOD_ROLE = 1, 2, 3, 77
+GUILD, FORUM, SUBMIT, MOD_ROLE, LB = 1, 2, 3, 77, 4
 ALICE, BOB, CARL, DAVE, ERIN, MIA, GUS, HANK = (284920571234567811, 302118640987654312, 411209874561230013, 512398760012345614,
                                                 613498760012345615, 714598760012345616, 815698760012345617, 916798760012345618)
 PEOPLE = (ALICE, BOB, CARL, DAVE, ERIN, MIA, GUS, HANK)
@@ -38,6 +38,7 @@ FAKE_SHOTS = {  # stand-ins for screenshots we don't have, decoded by fake_reade
     b"SWEDEN_SPRINT": ScreenResult(True, "Sweden", "Vargasen Sprint", "Lancia - Delta S4 - 1986", "B", None, "03:01.250"),
     b"SWEDEN_TYPO": ScreenResult(True, "Sweden", "Vargasen Sprlnt", "Lancia - Delta S4 - 1986", "B", None, "02:59.100"),
     b"SWEDEN_LONG": ScreenResult(True, "Sweden", "Vargasen Sprint Long", "Lancia - Delta S4 - 1986", "B", None, "05:10.000"),
+    b"GREECE_FAST": ScreenResult(True, "Greece", "Elatia - Zeli", "Fiat - 124 Abarth Rally 16V - 1974", "H2", None, "07:01.000"),
     b"NOT_RESULTS": ScreenResult(False),
 }
 _ocr_cache = {}
@@ -82,8 +83,9 @@ def main():
 
     api = FakeDiscord(FORUM, SUBMIT, GUILD, tags=["Greece", "Gravel", "Sweden"])
     api.members[MIA] = [MOD_ROLE]
+    api.channels[LB] = {"id": LB, "messages": {}}
     steam = FakeSteam()
-    cfg = Config(guild_id=GUILD, forum_id=FORUM, submit_id=SUBMIT, mod_role_ids=frozenset({MOD_ROLE}),
+    cfg = Config(guild_id=GUILD, forum_id=FORUM, submit_id=SUBMIT, mod_role_ids=frozenset({MOD_ROLE}), standings_channel_id=LB,
                  stages_csv=csv_file)
 
     def run():
@@ -121,20 +123,22 @@ def main():
           fields["Stage"] == "Greece · Elatia - Zeli" and fields["Time"] == "7:05.495"
           and fields["Car"] == "Alpine - A110 1.8 - 1973" and fields["Class"] == "H2")
     check("card pings the poster", card["mention_users"] == [str(ALICE)] and f"<@{ALICE}>" in card["content"])
-    check("card gets the six reaction buttons",
-          sorted(r["emoji"]["name"] for r in card["reactions"]) == sorted(["🌞", "💧", "⛄", "🌗", "✅", "❌"]))
+    check("Greece card offers Dry and Wet, day and night, but no snow",
+          sorted(r["emoji"]["name"] for r in card["reactions"]) == sorted(["🌵", "💧", "🌞", "🌙", "✅", "❌"]))
     bob_reply = [m for m in api.messages(SUBMIT) if (m.get("message_reference") or {}).get("message_id") == bob_shot["id"]]
     check("non-results image gets a polite rejection", len(bob_reply) == 1 and "results screen" in bob_reply[0]["content"])
     check("plain chat is ignored", len(api.messages(SUBMIT)) == 5)
 
     # ---------------------------------------------------------------- run 3: fixes by reply, others' reactions ignored
     fix = api.user_posts(ALICE, content="car Alpine A110\nclass H2", reply_to=card["id"])
-    api.user_reacts(ALICE, card["id"], "🌞")
+    api.user_reacts(ALICE, card["id"], "🌵")
+    api.user_reacts(ALICE, card["id"], "🌙")
     api.user_reacts(BOB, card["id"], "✅")  # not Bob's card
     s = run()
     fields = {f["name"]: f["value"] for f in card_for(alice_shot)["embeds"][0]["fields"]}
     check("reply fix applied to the card", fields["Car"] == "Alpine A110")
-    check("conditions taken from the poster's reaction", fields["Conditions"] == "Dry")
+    check("weather and time of day taken from the poster's reactions",
+          fields["Weather"] == "Dry" and fields["Time of day"] == "Night")
     check("fix reply gets a 👍", any(r["emoji"]["name"] == "👍" for r in api.channels[SUBMIT]["messages"][int(fix["id"])]["reactions"]))
     check("someone else's ✅ doesn't log it", s._one("SELECT status FROM submissions WHERE message_id=?", int(alice_shot["id"]))["status"] == "pending")
 
@@ -144,12 +148,21 @@ def main():
     api.user_reacts(ALICE, card_id, "✅")
     s = run()
     proofs = [m for m in api.messages(elatia) if m["attachments"]]
-    check("✅ logs the time and posts the screenshot as proof", len(proofs) == 1 and "7:05.495" in proofs[0]["content"])
+    check("✅ logs the time and posts the screenshot as proof",
+          len(proofs) == 1 and "7:05.495" in proofs[0]["content"] and "Dry · Night" in proofs[0]["content"])
     check("leaderboard shows the time (archived thread reopened)", "7:05.495" in board_text(elatia) and f"<@{ALICE}>" in board_text(elatia))
     done = api.channels[SUBMIT]["messages"][card_id]
     check("card turns into the summary", "Logged **7:05.495**" in done["content"] and "P1 of 1" in done["content"] and not done["embeds"])
+    standings = api.messages(LB)
+    st = standings[0]["embeds"][0] if standings else {}
+    check("overall standings posted in the leaderboard channel", len(standings) == 1
+          and f"` 1.` **3 pts** <@{ALICE}> · 🥇1" in st["description"])
+    check("standings show how many stages have times", st["footer"]["text"].startswith("1 of 46 stages have times posted"))
+    check("latest change line names the driver, place, stage and points",
+          st["fields"][0]["value"] == f"<@{ALICE}> took P1 on Greece · Elatia - Zeli (+3 points)")
     before = len(api.messages(elatia))
     s = run()
+    check("standings message edited in place, never reposted", len(api.messages(LB)) == 1)
     check("next run doesn't log it again", len(api.messages(elatia)) == before and s._one("SELECT COUNT(*) n FROM entries")["n"] == 1)
 
     # ---------------------------------------------------------------- runs 5-6: a stage that isn't on the list yet
@@ -157,14 +170,35 @@ def main():
     s = run()
     dave_card = int(card_for(dave_shot)["id"])
     check("unknown stage flagged as new on the card", "New stage" in card_for(dave_shot)["embeds"][0]["fields"][0]["value"])
+    check("a stage nobody has listed yet offers snow too",
+          "⛄" in [r["emoji"]["name"] for r in card_for(dave_shot)["reactions"]])
     api.user_reacts(DAVE, dave_card, "⛄")
+    api.user_reacts(DAVE, dave_card, "🌞")
     api.user_reacts(DAVE, dave_card, "✅")
     s = run()
     sweden = thread_named("Sweden · Vargasen Sprint")
     check("confirming creates the new stage's leaderboard", "3:01.250" in board_text(sweden))
     with open(csv_file, encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
-    check("new stage written back to stages.csv", rows[-1]["stage"] == "Vargasen Sprint" and len(rows) == 47)
+    check("new stage written back to stages.csv, offering every weather",
+          rows[-1]["stage"] == "Vargasen Sprint" and rows[-1]["weather"] == "Dry|Wet|Snow" and len(rows) == 47)
+
+    # Someone beats Alice on Greece: she drops to 2nd, the newcomer takes 1st.
+    bob_fast = api.user_posts(BOB, image=b"GREECE_FAST")
+    s = run()
+    bob_card = int(card_for(bob_fast)["id"])
+    for emoji in ("💧", "🌞", "✅"):
+        api.user_reacts(BOB, bob_card, emoji)
+    s = run()
+    st = api.messages(LB)[0]["embeds"][0]
+    lines = st["description"].splitlines()
+    check("equal points and medals share 1st place",
+          any(f"` 1.` **3 pts** <@{BOB}>" in l for l in lines) and any(f"` 1.` **3 pts** <@{DAVE}>" in l for l in lines))
+    check("a driver pushed down the stage board loses points",
+          any(f"` 3.` **2 pts** <@{ALICE}> · 🥈1" in l for l in lines))
+    check("latest change follows the newest top three move",
+          st["fields"][0]["value"] == f"<@{BOB}> took P1 on Greece · Elatia - Zeli (+3 points)")
+    check("standings footer counts both stages", st["footer"]["text"].startswith("2 of 47 stages have times posted"))
 
     erin_shot = api.user_posts(ERIN, image=b"SWEDEN_TYPO")        # OCR misread of the same stage
     gus_shot = api.user_posts(GUS, image=b"SWEDEN_LONG")          # a different, longer layout
@@ -176,11 +210,12 @@ def main():
     erin_card = int(card_for(erin_shot)["id"])
     api.user_reacts(ERIN, erin_card, "✅")               # forgot conditions
     s = run()
-    check("✅ without conditions asks for them", "Pick the conditions" in str(card_for(erin_shot)["embeds"][0]["fields"]))
-    api.user_reacts(ERIN, erin_card, "🌞")
-    api.user_reacts(ERIN, erin_card, "💧")              # two conditions
+    check("✅ without weather and time of day asks for them",
+          "Pick the weather and the time of day" in str(card_for(erin_shot)["embeds"][0]["fields"]))
+    api.user_reacts(ERIN, erin_card, "🌵")
+    api.user_reacts(ERIN, erin_card, "💧")              # two weathers
     s = run()
-    check("two conditions asks to remove one", "more than one condition" in str(card_for(erin_shot)["embeds"][0]["fields"]))
+    check("two weathers asks to remove one", "more than one weather" in str(card_for(erin_shot)["embeds"][0]["fields"]))
     bad = api.user_posts(ERIN, content="time banana", reply_to=erin_card)
     s = run()
     check("unreadable fix gets an explanation", any("isn't a time" in m["content"] for m in api.messages(SUBMIT)
@@ -193,7 +228,7 @@ def main():
     # ---------------------------------------------------------------- run 8: rename and merge via stages.csv
     with open(csv_file, encoding="utf-8") as f:
         text = f.read()
-    text = text.replace("Sweden,Vargasen Sprint,,", "Sweden,Vargåsen Sprint,Snow,Vargasen Sprint")
+    text = text.replace("Sweden,Vargasen Sprint,,Dry|Wet|Snow,", "Sweden,Vargåsen Sprint,Snow,Dry|Snow,Vargasen Sprint")
     with open(csv_file, "w", encoding="utf-8") as f:
         f.write(text)
     s = run()
@@ -201,18 +236,28 @@ def main():
           and len(api.threads) == 47)
     # A duplicate post: a mod added the same stage under a misspelled name...
     with open(csv_file, "a", encoding="utf-8") as f:
-        f.write("Sweden,Vargasen Sprnt,Snow,\n")
+        f.write("Sweden,Vargasen Sprnt,Snow,,\n")
     s = run()
     dup = thread_named("Sweden · Vargasen Sprnt")
     # ...then fixes it: delete that row, list the misspelling as an alias.
     with open(csv_file, encoding="utf-8") as f:
-        text = f.read().replace("Sweden,Vargasen Sprnt,Snow,\n", "")
-    text = text.replace("Sweden,Vargåsen Sprint,Snow,Vargasen Sprint", "Sweden,Vargåsen Sprint,Snow,Vargasen Sprint|Vargasen Sprnt")
+        text = f.read().replace("Sweden,Vargasen Sprnt,Snow,,\n", "")
+    text = text.replace("Sweden,Vargåsen Sprint,Snow,Dry|Snow,Vargasen Sprint",
+                        "Sweden,Vargåsen Sprint,Snow,Dry|Snow,Vargasen Sprint|Vargasen Sprnt")
     with open(csv_file, "w", encoding="utf-8") as f:
         f.write(text)
     s = run()
     check("alias pointing at a second stage merges it and locks its post",
           api.threads[dup]["locked"] and len(s.all_stages()) == 47)
+    check("weather list from stages.csv applied to the stage",
+          next(x for x in s.all_stages() if x["stage"] == "Vargåsen Sprint")["weather"] == "Dry|Snow")
+    wet_fix = api.user_posts(ERIN, content="weather wet\ntime night", reply_to=erin_card)
+    s = run()
+    erin_fields = {f["name"]: f["value"] for f in card_for(erin_shot)["embeds"][0]["fields"]}
+    check("'time night' sets time of day, not the lap time",
+          erin_fields["Time of day"] == "Night" and erin_fields["Time"] == "2:59.100")
+    check("weather the stage can't have is flagged", any("Wet isn't possible" in m["content"] for m in api.messages(SUBMIT)
+          if (m.get("message_reference") or {}).get("message_id") == wet_fix["id"]))
 
     # ---------------------------------------------------------------- run 9: commands
     api.user_posts(BOB, content="!remove 1")
@@ -236,6 +281,7 @@ def main():
     s.save()
     hank_card = int(card_for(hank_shot)["id"])
     del api.channels[SUBMIT]["messages"][int(hank_shot["id"])]
+    api.user_reacts(HANK, hank_card, "🌵")
     api.user_reacts(HANK, hank_card, "🌞")
     api.user_reacts(HANK, hank_card, "✅")
     s = run()
@@ -283,6 +329,29 @@ def main():
         check("missing key is refused", False)
     except KeyError_ as e:
         check("missing key is refused with a clear message", "Missing DATA_KEY" in str(e))
+
+    # ---------------------------------------------------------------- data saved by an older version
+    # The first release had no weather columns. Its saved data has to load and upgrade cleanly.
+    import sqlite3
+    old_db = sqlite3.connect(":memory:")
+    old_db.executescript("""
+        CREATE TABLE stages (id INTEGER PRIMARY KEY, rally TEXT NOT NULL, stage TEXT NOT NULL,
+                             surface TEXT, aliases TEXT, thread_id INTEGER NOT NULL);
+        CREATE TABLE submissions (id INTEGER PRIMARY KEY, message_id INTEGER NOT NULL UNIQUE, author_id TEXT NOT NULL,
+            status TEXT NOT NULL, card_id INTEGER, card_hash TEXT, note TEXT, stage_id INTEGER, rally TEXT, stage TEXT,
+            time_ms INTEGER, car TEXT, car_class TEXT, conditions TEXT, ocr_notes TEXT, entry_id INTEGER,
+            created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+        INSERT INTO stages VALUES (1, 'Greece', 'Elatia - Zeli', 'Gravel', NULL, 555);
+    """)
+    old_file = os.path.join(work, "old.sql")
+    with open(old_file, "w", encoding="utf-8") as f:
+        f.write("\n".join(old_db.iterdump()))
+    upgraded = Store(old_file, key=KEY)
+    greece = upgraded.get_stage(1)
+    check("old data loads and gains the new weather columns",
+          greece["stage"] == "Elatia - Zeli" and "weather" in greece and greece["weather"] is None)
+    from leaderboard import stage_weathers
+    check("a stage without a weather list defaults to Dry and Wet", stage_weathers(greece) == ("Dry", "Wet"))
     print(f"\nAll checks passed. {len(api.calls)} fake API calls, data file {len(dump) // 1024} KB.")
 
 

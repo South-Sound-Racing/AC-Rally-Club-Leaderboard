@@ -68,7 +68,8 @@ CREATE TABLE IF NOT EXISTS stages (
     stage     TEXT NOT NULL,
     surface   TEXT,
     aliases   TEXT,
-    thread_id INTEGER NOT NULL
+    thread_id INTEGER NOT NULL,
+    weather   TEXT
 );
 CREATE TABLE IF NOT EXISTS entries (
     id               INTEGER PRIMARY KEY,
@@ -99,6 +100,8 @@ CREATE TABLE IF NOT EXISTS submissions (
     car        TEXT,
     car_class  TEXT,
     conditions TEXT,
+    weather    TEXT,
+    daytime    TEXT,
     ocr_notes  TEXT,
     entry_id   INTEGER,
     created_at INTEGER NOT NULL,
@@ -111,8 +114,16 @@ CREATE TABLE IF NOT EXISTS meta (
 """
 
 SUBMISSION_FIELDS = {"status", "card_id", "card_hash", "note", "stage_id", "rally", "stage", "time_ms",
-                     "car", "car_class", "conditions", "ocr_notes", "entry_id"}
-STAGE_FIELDS = {"rally", "stage", "surface", "aliases", "thread_id"}
+                     "car", "car_class", "conditions", "weather", "daytime", "ocr_notes", "entry_id"}
+STAGE_FIELDS = {"rally", "stage", "surface", "aliases", "thread_id", "weather"}
+
+# Columns added after the first release. Data saved by an older version gets them on load.
+# To add a column later: add it to SCHEMA above and list it here too.
+MIGRATIONS = [
+    ("stages", "weather", "TEXT"),
+    ("submissions", "weather", "TEXT"),
+    ("submissions", "daytime", "TEXT"),
+]
 
 
 class Store:
@@ -127,7 +138,15 @@ class Store:
             with open(dump_path, encoding="utf-8") as f:
                 self.conn.executescript(f.read())
         self.conn.executescript(SCHEMA)
+        self._migrate()
         self.conn.execute("PRAGMA foreign_keys = ON")
+        self.conn.commit()
+
+    def _migrate(self):
+        for table, column, kind in MIGRATIONS:
+            existing = {row[1] for row in self.conn.execute(f"PRAGMA table_info({table})")}
+            if column not in existing:
+                self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
         self.conn.commit()
 
     def save(self):
@@ -160,6 +179,13 @@ class Store:
     def _uid(self, user_id) -> str:
         return self.cipher.encode(user_id)
 
+    def encrypt_user(self, user_id) -> str:
+        """For anything outside the tables that needs to remember a member (like meta values)."""
+        return self.cipher.encode(user_id)
+
+    def decrypt_user(self, token: str) -> int:
+        return self.cipher.decode(token)
+
     def _write(self, sql, *args) -> int:
         cur = self.conn.execute(sql, args)
         self.conn.commit()
@@ -181,9 +207,9 @@ class Store:
     def all_stages(self):
         return self._all("SELECT * FROM stages ORDER BY rally, stage")
 
-    def add_stage(self, rally, stage, surface, aliases, thread_id) -> int:
-        return self._write("INSERT INTO stages (rally, stage, surface, aliases, thread_id) VALUES (?, ?, ?, ?, ?)",
-                           rally, stage, surface, aliases, thread_id)
+    def add_stage(self, rally, stage, surface, aliases, thread_id, weather=None) -> int:
+        return self._write("INSERT INTO stages (rally, stage, surface, aliases, thread_id, weather) "
+                           "VALUES (?, ?, ?, ?, ?, ?)", rally, stage, surface, aliases, thread_id, weather)
 
     def update_stage(self, stage_id, **fields):
         bad = set(fields) - STAGE_FIELDS
@@ -238,6 +264,9 @@ class Store:
     def set_proof(self, entry_id, channel_id, message_id, url):
         self._write("UPDATE entries SET proof_channel_id = ?, proof_message_id = ?, proof_url = ? WHERE id = ?",
                     channel_id, message_id, url, entry_id)
+
+    def stages_with_times(self) -> int:
+        return self.conn.execute("SELECT COUNT(DISTINCT stage_id) FROM entries").fetchone()[0]
 
     def get_entry(self, entry_id):
         return self._one("SELECT * FROM entries WHERE id = ?", entry_id)

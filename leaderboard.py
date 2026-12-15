@@ -5,10 +5,11 @@ One call to Leaderboard.run() does a full pass:
   1. Sync stages from stages.csv (new rows get forum posts; aliases rename or merge).
   2. Read every new message in the submissions channel since the last run:
      screenshots get a confirm card, replies to a card fix misreads, ! commands run.
-  3. Check open cards for the poster's reactions: conditions, then ✅ to log or ❌ to cancel.
+  3. Check open cards for the poster's reactions: weather and time of day, then ✅ to log or ❌ to cancel.
   4. Expire cards nobody confirmed.
   5. Once a day, check Steam for new AC Rally updates and announce them.
-  6. Redraw every leaderboard that changed.
+  6. Redraw every stage leaderboard that changed.
+  7. Update the overall points standings in the leaderboard channel.
 """
 
 import csv
@@ -34,24 +35,32 @@ log = logging.getLogger("leaderboard")
 STEAM_APP_ID = 3917090  # Assetto Corsa Rally
 STEAM_NEWS_URL = "https://api.steampowered.com/ISteamNews/GetNewsForApp/v2/"
 
-CONDITIONS = ("Dry", "Wet", "Snow", "Mixed")
 SURFACES = ("Gravel", "Tarmac", "Snow", "Ice", "Mixed")
-COND_EMOJI = {"🌞": "Dry", "💧": "Wet", "⛄": "Snow", "🌗": "Mixed"}
+WEATHERS = ("Dry", "Wet", "Snow")
+DAYTIMES = ("Day", "Night")
+WEATHER_EMOJI = {"🌵": "Dry", "💧": "Wet", "⛄": "Snow"}
+DAYTIME_EMOJI = {"🌞": "Day", "🌙": "Night"}
+EMOJI_FOR = {name: emoji for emoji, name in {**WEATHER_EMOJI, **DAYTIME_EMOJI}.items()}
+DEFAULT_WEATHER = ("Dry", "Wet")            # stage has nothing in the weather column
+NEW_STAGE_WEATHER = ("Dry", "Wet", "Snow")  # a stage nobody has listed yet: offer everything
 CONFIRM, CANCEL, OK = "✅", "❌", "👍"
-CARD_REACTIONS = list(COND_EMOJI) + [CONFIRM, CANCEL]
+POINTS = {1: 3, 2: 2, 3: 1}
 MAX_SCREENSHOT_BYTES = 10 * 1024 * 1024
 
 TEAL, GOLD, GREY = 0x11806A, 0xF1C40F, 0x95A5A6
 MEDALS = {1: "🥇", 2: "🥈", 3: "🥉"}
 
-CARD_HELP = ("**React to set the conditions:** 🌞 Dry · 💧 Wet · ⛄ Snow · 🌗 Mixed\n"
-             "**Then react ✅ to confirm**, or ❌ to cancel.\n"
-             "Misread something? Reply to this message with the fix, like `time 7:05.495`, "
-             "`car Alpine A110`, `class H2` or `stage Greece · Elatia - Zeli`.\n"
-             "*The bot checks every few minutes, so give it a moment.*")
+def card_help(weathers) -> str:
+    weather_line = " · ".join(f"{EMOJI_FOR[w]} {w}" for w in weathers)
+    return (f"**React with the weather:** {weather_line}\n"
+            "**and the time of day:** 🌞 Day · 🌙 Night\n"
+            "**Then react ✅ to confirm**, or ❌ to cancel.\n"
+            "Misread something? Reply to this message with the fix, like `time 7:05.495`, "
+            "`car Alpine A110`, `class H2` or `stage Greece · Elatia - Zeli`.\n"
+            "*The bot checks every few minutes, so give it a moment.*")
 
 HELP_TEXT = ("**Submitting a time:** post a screenshot of the stage Results screen here. "
-             "The bot replies with what it read. React with the conditions, then ✅.\n"
+             "The bot replies with what it read. React with the weather and time of day, then ✅.\n"
              "**Commands:** `!mytimes` your PBs · `!mytimes @someone` theirs · `!help` this message\n"
              "**Mods:** `!remove <entry number>` · `!refresh`")
 
@@ -70,6 +79,8 @@ class Config:
     board_size: int = 20
     card_expiry_days: int = 14
     check_updates: bool = True
+    standings_channel_id: int = 0      # 0 = no overall standings
+    standings_size: int = 25
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -89,6 +100,8 @@ class Config:
             board_size=int(os.getenv("BOARD_SIZE") or 20),
             card_expiry_days=int(os.getenv("CARD_EXPIRY_DAYS") or 14),
             check_updates=flag("CHECK_GAME_UPDATES", "true"),
+            standings_channel_id=int(os.getenv("LEADERBOARD_CHANNEL_ID") or 0),
+            standings_size=int(os.getenv("STANDINGS_SIZE") or 25),
         )
 
 # ---------------------------------------------------------------- small helpers
@@ -157,9 +170,25 @@ def first_image(message: dict) -> Optional[dict]:
 
 
 def submission_missing(sub) -> list:
-    fields = (("stage", sub["rally"] and sub["stage"]), ("time", sub["time_ms"]),
-              ("car", sub["car"]), ("conditions", sub["conditions"]))
+    fields = (("stage", sub["rally"] and sub["stage"]), ("time", sub["time_ms"]), ("car", sub["car"]),
+              ("weather", sub["weather"]), ("time of day", sub["daytime"]))
     return [name for name, value in fields if not value]
+
+
+def parse_weather_list(text: Optional[str]) -> Optional[str]:
+    """'dry | wet|SNOW' -> 'Dry|Wet|Snow'. Blank or nothing valid -> None (use the default)."""
+    picked = [w for w in WEATHERS if w.lower() in {p.strip().lower() for p in (text or "").split("|")}]
+    return "|".join(picked) or None
+
+
+def stage_weathers(stage) -> tuple:
+    if stage is None:
+        return NEW_STAGE_WEATHER
+    return tuple((stage["weather"] or "|".join(DEFAULT_WEATHER)).split("|"))
+
+
+def conditions_text(weather: Optional[str], daytime: Optional[str]) -> Optional[str]:
+    return " · ".join(x for x in (weather, daytime) if x) or None
 
 
 def close_match(query: str, candidates, cutoff: float = 0.85) -> Optional[str]:
@@ -203,7 +232,8 @@ class Leaderboard:
 
     def run(self):
         steps = [self.sync_stages, self.retry_stuck, self.process_new_messages, self.check_open_cards,
-                 self.expire_old_cards, self.check_game_updates, self.refresh_dirty_boards]
+                 self.expire_old_cards, self.check_game_updates, self.refresh_dirty_boards,
+                 self.refresh_standings]
         for step in steps:
             try:
                 step()
@@ -262,25 +292,33 @@ class Leaderboard:
                 if row.get("surface") and surface is None:
                     log.warning("stages.csv line %d: unknown surface %r", line_no, row["surface"])
                 aliases = [a for a in (clean(x) for x in (row.get("aliases") or "").split("|")) if a]
+                weather = parse_weather_list(row.get("weather"))
+                if row.get("weather") and weather is None:
+                    log.warning("stages.csv line %d: weather %r isn't Dry, Wet or Snow", line_no, row["weather"])
                 rows.append({"rally": row["rally"], "stage": row["stage"], "surface": surface,
-                             "aliases": "|".join(aliases) or None})
+                             "aliases": "|".join(aliases) or None, "weather": weather})
         return rows
 
     def append_stage_to_csv(self, rally: str, stage: str):
-        """Auto-added stages are written back so stages.csv stays the full list."""
+        """Auto-added stages are written back so stages.csv stays the full list.
+        New stages offer every weather until a mod trims the list."""
         path = self.cfg.stages_csv
+        default_header = ["rally", "stage", "surface", "weather", "aliases"]
+        header, needs_newline = default_header, False
         new_file = not os.path.exists(path) or os.path.getsize(path) == 0
-        needs_newline = False
         if not new_file:
+            with open(path, encoding="utf-8-sig", newline="") as f:
+                header = next(csv.reader(f), default_header)
             with open(path, "rb") as f:
                 f.seek(-1, os.SEEK_END)
                 needs_newline = f.read(1) != b"\n"
+        values = {"rally": rally, "stage": stage, "weather": "|".join(NEW_STAGE_WEATHER)}
         with open(path, "a", encoding="utf-8", newline="") as f:
             if new_file:
-                f.write("rally,stage,surface,aliases\n")
+                f.write(",".join(default_header) + "\n")
             elif needs_newline:
                 f.write("\n")
-            csv.writer(f, lineterminator="\n").writerow([rally, stage, "", ""])
+            csv.writer(f, lineterminator="\n").writerow([values.get(col.strip().lower(), "") for col in header])
 
     def sync_stages(self):
         """Make the forum match stages.csv.
@@ -305,13 +343,13 @@ class Leaderboard:
                 self.store.update_stage(canonical["id"], rally=row["rally"], stage=row["stage"])
                 self.rename_thread(self.store.get_stage(canonical["id"]))
             if canonical is None:
-                self.create_stage_post(row["rally"], row["stage"], row["surface"], row["aliases"])
+                self.create_stage_post(row["rally"], row["stage"], row["surface"], row["aliases"], row["weather"])
                 continue
             for other in matches:
                 if other["id"] != canonical["id"]:
                     self.merge_stage(other, self.store.get_stage(canonical["id"]))
             current = self.store.get_stage(canonical["id"])
-            changes = {k: row[k] for k in ("rally", "stage", "surface", "aliases") if current[k] != row[k]}
+            changes = {k: row[k] for k in ("rally", "stage", "surface", "aliases", "weather") if current[k] != row[k]}
             if changes:
                 self.store.update_stage(current["id"], **changes)
                 if "rally" in changes or "stage" in changes:
@@ -328,11 +366,11 @@ class Leaderboard:
         wanted = {n.lower() for n in names if n}
         return [t["id"] for t in self._forum_tags if t["name"].lower() in wanted]
 
-    def create_stage_post(self, rally, stage, surface=None, aliases=None):
+    def create_stage_post(self, rally, stage, surface=None, aliases=None, weather=None):
         stub = {"id": None, "rally": rally, "stage": stage, "surface": surface}
         post = self.api.create_forum_post(self.cfg.forum_id, stage_label(stub), [self.board_embed(stub, [])],
                                           self.forum_tag_ids([rally, surface]))
-        stage_id = self.store.add_stage(rally, stage, surface, aliases, int(post["id"]))
+        stage_id = self.store.add_stage(rally, stage, surface, aliases, int(post["id"]), weather)
         log.info("Created leaderboard post for %s", stage_label(stub))
         return self.store.get_stage(stage_id)
 
@@ -489,11 +527,23 @@ class Leaderboard:
         embed = self.card_embed(self.store.get_submission(sid))
         card = self.reply(message, "here's what I read from your screenshot.", embeds=[embed])
         self.store.update_submission(sid, status="pending", card_id=int(card["id"]), card_hash=embed_hash(embed))
-        for emoji in CARD_REACTIONS:
+        self.add_card_reactions(self.store.get_submission(sid))
+
+    def card_weathers(self, sub) -> tuple:
+        """Weather choices for this card: the stage's list, or everything for a stage not on the board yet."""
+        return stage_weathers(self.store.get_stage(sub["stage_id"]) if sub["stage_id"] else None)
+
+    def add_card_reactions(self, sub, present=()):
+        """Put the reaction buttons on a card. Adding one that's already there is harmless,
+        so this is also used to top up the buttons when a fix moves the card to another stage."""
+        wanted = [EMOJI_FOR[w] for w in self.card_weathers(sub)] + list(DAYTIME_EMOJI) + [CONFIRM, CANCEL]
+        for emoji in wanted:
+            if emoji in present:
+                continue
             try:
-                self.api.add_reaction(self.cfg.submit_id, card["id"], emoji)
+                self.api.add_reaction(self.cfg.submit_id, sub["card_id"], emoji)
             except DiscordError:
-                log.exception("Couldn't add %s to card %s", emoji, card["id"])
+                log.exception("Couldn't add %s to card %s", emoji, sub["card_id"])
 
     # ============================================================ confirm cards
 
@@ -510,13 +560,15 @@ class Leaderboard:
             {"name": "Time", "value": fmt_time(sub["time_ms"]) if sub["time_ms"] else "Not found", "inline": True},
             {"name": "Car", "value": sub["car"] or "Not found", "inline": True},
             {"name": "Class", "value": sub["car_class"] or "Not found", "inline": True},
-            {"name": "Conditions", "value": sub["conditions"] or "React below", "inline": True},
+            {"name": "Weather", "value": sub["weather"] or "React below", "inline": True},
+            {"name": "Time of day", "value": sub["daytime"] or "React below", "inline": True},
         ]
         if sub["ocr_notes"]:
             fields.append({"name": "Notes", "value": sub["ocr_notes"][:1024], "inline": False})
         if sub["note"]:
             fields.append({"name": "⚠️ Before you confirm", "value": sub["note"][:1024], "inline": False})
-        return {"title": "Check your result", "description": CARD_HELP, "color": GOLD, "fields": fields}
+        return {"title": "Check your result", "description": card_help(self.card_weathers(sub)), "color": GOLD,
+                "fields": fields}
 
     def render_card(self, sid):
         sub = self.store.get_submission(sid)
@@ -566,18 +618,27 @@ class Leaderboard:
                                   content=f"<@{uid}> cancelled. Nothing was logged.", embeds=[])
             return
 
-        note = None
-        picked = [COND_EMOJI[e] for e in reacted if e in COND_EMOJI]
-        if len(picked) == 1 and picked[0] != sub["conditions"]:
-            self.store.update_submission(sid, conditions=picked[0])
-        elif len(picked) > 1:
-            note = "You reacted with more than one condition. Remove the extras."
+        notes = []
+        allowed = self.card_weathers(sub)
+        weathers = [WEATHER_EMOJI[e] for e in reacted if e in WEATHER_EMOJI]
+        daytimes = [DAYTIME_EMOJI[e] for e in reacted if e in DAYTIME_EMOJI]
+        if len(weathers) == 1 and weathers[0] != sub["weather"]:
+            self.store.update_submission(sid, weather=weathers[0])
+        elif len(weathers) > 1:
+            notes.append("You picked more than one weather. Remove the extras.")
+        if len(daytimes) == 1 and daytimes[0] != sub["daytime"]:
+            self.store.update_submission(sid, daytime=daytimes[0])
+        elif len(daytimes) > 1:
+            notes.append("You picked both day and night. Remove one.")
         sub = self.store.get_submission(sid)
+        if sub["weather"] and sub["weather"] not in allowed:
+            notes.append(f"{sub['weather']} isn't possible on this stage. Pick {' or '.join(allowed)}.")
+        note = " ".join(notes) or None
 
         if CONFIRM in reacted and note is None:
             missing = submission_missing(sub)
-            if "conditions" in missing:
-                note = "Pick the conditions with a reaction first."
+            if "weather" in missing or "time of day" in missing:
+                note = "Pick the weather and the time of day with reactions first."
             elif missing:
                 note = f"Still missing: {', '.join(missing)}. Reply to this card with the fix."
             elif sub["stage_id"] is None and not self.cfg.auto_add:
@@ -612,15 +673,15 @@ class Leaderboard:
 
         if sub["stage_id"] is None:
             stage = self.match_stage(sub["rally"], sub["stage"], cutoff=1.0) \
-                or self.create_stage_post(sub["rally"], sub["stage"])
+                or self.create_stage_post(sub["rally"], sub["stage"], weather="|".join(NEW_STAGE_WEATHER))
             if not any(norm(r["stage"]) == norm(stage["stage"]) for r in self.read_stage_csv()):
                 self.append_stage_to_csv(stage["rally"], stage["stage"])
             self.store.update_submission(sid, stage_id=stage["id"])
         else:
             stage = self.store.get_stage(sub["stage_id"])
 
-        res = self.log_entry(uid, stage, sub["time_ms"], sub["car"], sub["car_class"], sub["conditions"],
-                             data, image["filename"])
+        res = self.log_entry(uid, stage, sub["time_ms"], sub["car"], sub["car_class"],
+                             conditions_text(sub["weather"], sub["daytime"]), data, image["filename"])
         self.store.update_submission(sid, status="logged", entry_id=res.entry_id, note=None)
         summary = f"Logged **{fmt_time(sub['time_ms'])}** on {stage_label(stage)}. You're P{res.rank} of {res.total}."
         if res.previous_ms is not None and sub["time_ms"] >= res.previous_ms:
@@ -630,6 +691,7 @@ class Leaderboard:
 
     def log_entry(self, uid, stage, time_ms, car, car_class, conditions, image: bytes, filename: str) -> Logged:
         prev = self.store.user_best(stage["id"], uid)
+        old_place, _ = self.store.rank_of(stage["id"], uid)
         entry_id = self.store.add_entry(stage["id"], uid, time_ms, car, car_class, conditions)
         if prev is None:
             status = "First time on this stage."
@@ -649,6 +711,11 @@ class Leaderboard:
         self.store.set_proof(entry_id, stage["thread_id"], int(msg["id"]), url)
         self.dirty_boards.add(stage["id"])
         rank, total = self.store.rank_of(stage["id"], uid)
+        if rank in POINTS and (old_place is None or rank < old_place):
+            gained = POINTS[rank] - POINTS.get(old_place, 0)
+            self.store.set_meta("latest_change", json.dumps(
+                {"user": self.store.encrypt_user(uid), "place": rank, "stage_id": stage["id"],
+                 "gained": gained, "entry_id": entry_id}))
         return Logged(entry_id, rank, total, prev["time_ms"] if prev else None, url)
 
     def expire_old_cards(self):
@@ -679,7 +746,12 @@ class Leaderboard:
                 continue
             understood = True
             key, value = m.group(1).lower(), m.group(2)
-            if key == "time":
+            words = {w.lower() for w in re.split(r"[\s,/·]+", value) if w}
+            daytime = next((d for d in DAYTIMES if d.lower() in words), None)
+            weather = next((w for w in WEATHERS if w.lower() in words), None)
+            if key == "time" and daytime and not weather and len(words) == 1:
+                changes["daytime"] = daytime                     # "time night"
+            elif key == "time":
                 ms = parse_time(value)
                 if ms:
                     changes["time_ms"] = ms
@@ -698,18 +770,26 @@ class Leaderboard:
                     changes.update(stage_id=None, rally=rally, stage=stage)
                 else:
                     problems.append("Write the stage as `stage Rally · Stage`, like `stage Greece · Elatia - Zeli`.")
-            else:
-                cond = normalize_choice(value, CONDITIONS)
-                if cond:
-                    changes["conditions"] = cond
-                else:
-                    problems.append("Conditions are Dry, Wet, Snow or Mixed.")
+            else:                                                # "weather wet", "conditions wet night"
+                if weather:
+                    changes["weather"] = weather
+                if daytime:
+                    changes["daytime"] = daytime
+                if not weather and not daytime:
+                    problems.append("Weather is Dry, Wet or Snow, and time of day is Day or Night.")
         if not understood:
             problems.append("I didn't catch a fix in that. Reply with lines like `time 7:05.495`, `car Alpine A110`, "
-                            "`class H2`, `stage Greece · Elatia - Zeli` or `conditions wet`.")
+                            "`class H2`, `stage Greece · Elatia - Zeli` or `conditions wet night`.")
         if changes:
             changes["note"] = None
             self.store.update_submission(sub["id"], **changes)
+            updated = self.store.get_submission(sub["id"])
+            allowed = self.card_weathers(updated)
+            if updated["weather"] and updated["weather"] not in allowed:
+                problems.append(f"{updated['weather']} isn't possible on {updated['stage'] or 'this stage'}. "
+                                f"Pick {' or '.join(allowed)}.")
+            if "stage_id" in changes or "rally" in changes:
+                self.add_card_reactions(updated)                 # a different stage may allow other weather
             self.render_card(sub["id"])
         if problems:
             self.reply(message, "\n".join(problems))
@@ -743,6 +823,7 @@ class Leaderboard:
                 return
             if cmd == "!refresh":
                 self.dirty_boards.update(s["id"] for s in self.store.all_stages())
+                self.store.set_meta("standings_hash", "")   # redraw the overall standings too
                 self.api.add_reaction(self.cfg.submit_id, message["id"], OK)
                 return
             number = parts[1].lstrip("#") if len(parts) > 1 else ""
@@ -771,6 +852,81 @@ class Leaderboard:
             lines.append(f"**{stage_label(stage)}**: {fmt_time(best['time_ms'])} ({best['car']}) · P{rank} of {total}")
         return {"title": "Personal bests", "color": TEAL,
                 "description": (f"<@{uid}>\n" + "\n".join(sorted(lines)))[:4000] if lines else f"No times yet for <@{uid}>."}
+
+    # ============================================================ overall standings
+
+    def compute_standings(self) -> list:
+        """Points per member from every stage's top three (any car, any conditions).
+        Returns rows of {user_id, points, golds, silvers, bronzes, position}, best first."""
+        tally = {}
+        for stage in self.store.all_stages():
+            for place, row in enumerate(self.store.board(stage["id"], 3), 1):
+                t = tally.setdefault(row["user_id"], {"user_id": row["user_id"], "points": 0, 1: 0, 2: 0, 3: 0})
+                t["points"] += POINTS[place]
+                t[place] += 1
+        key = lambda t: (-t["points"], -t[1], -t[2], -t[3])
+        rows = sorted(tally.values(), key=key)
+        for i, t in enumerate(rows):
+            # Equal points and equal medal counts share a position (1, 2, 2, 4...).
+            t["position"] = rows[i - 1]["position"] if i and key(rows[i - 1]) == key(t) else i + 1
+        return rows
+
+    def latest_change_text(self) -> Optional[str]:
+        raw = self.store.get_meta("latest_change")
+        if not raw:
+            return None
+        change = json.loads(raw)
+        stage = self.store.get_stage(change["stage_id"])
+        if stage is None or self.store.get_entry(change["entry_id"]) is None:
+            return None  # that time was removed since
+        gained = change["gained"]
+        return (f"<@{self.store.decrypt_user(change['user'])}> took P{change['place']} on {stage_label(stage)} "
+                f"(+{gained} point{'s' if gained != 1 else ''})")
+
+    def standings_embed(self) -> dict:
+        rows = self.compute_standings()
+        medal_icons = {1: "🥇", 2: "🥈", 3: "🥉"}
+        lines = ["Fastest time on each stage, any car, any conditions.\n"
+                 "1st place 3 points · 2nd 2 points · 3rd 1 point\n"]
+        for t in rows[:self.cfg.standings_size]:
+            head = f"`{t['position']:>2}.`"   # numbers here, medal icons only count stage finishes
+            medals = " ".join(f"{medal_icons[p]}{t[p]}" for p in (1, 2, 3) if t[p])
+            lines.append(f"{head} **{t['points']} pts** <@{t['user_id']}> · {medals}")
+        if not rows:
+            lines.append("No points yet. Set a top three time on any stage to get on the board.")
+        elif len(rows) > self.cfg.standings_size:
+            lines.append(f"*…and {len(rows) - self.cfg.standings_size} more with points*")
+        embed = {"title": "🏆 Overall standings", "description": "\n".join(lines)[:4000], "color": TEAL,
+                 "footer": {"text": f"{self.store.stages_with_times()} of {len(self.store.all_stages())} "
+                                    "stages have times posted · Updated"},
+                 "timestamp": datetime.now(timezone.utc).isoformat()}
+        latest = self.latest_change_text()
+        if latest:
+            embed["fields"] = [{"name": "Latest", "value": latest, "inline": False}]
+        return embed
+
+    def refresh_standings(self):
+        """Keep one standings message in the leaderboard channel, edited only when something changed."""
+        channel = self.cfg.standings_channel_id
+        if not channel:
+            return
+        embed = self.standings_embed()
+        digest = embed_hash(embed)
+        message_id = self.store.get_meta("standings_message_id")
+        if message_id and digest == self.store.get_meta("standings_hash"):
+            return
+        if message_id:
+            try:
+                self.api.edit_message(channel, int(message_id), embeds=[embed])
+                self.store.set_meta("standings_hash", digest)
+                return
+            except DiscordError as e:
+                if e.status != 404:
+                    raise
+                log.info("Standings message was deleted, posting a new one")
+        msg = self.api.send_message(channel, embeds=[embed])
+        self.store.set_meta("standings_message_id", msg["id"])
+        self.store.set_meta("standings_hash", digest)
 
     # ============================================================ game updates
 

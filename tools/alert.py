@@ -82,7 +82,7 @@ def build_message(kind, verdict, ctx) -> str:
         return f"🧪✅ **Bot tests pass again** on `{ctx['branch']}`. <{ctx['run_url']}>"
     if verdict == "broken":
         return ("🚨 **The leaderboard bot is failing** (2 runs in a row).\n"
-                "Screenshots are safe. They wait in #submit-times and get processed once it's fixed.\n"
+                "Screenshots are safe. They wait in the submissions channel and get processed once it's fixed.\n"
                 f"Last code change: {last_code_change(ctx['repo'], ctx['branch'])}\n"
                 "If that change is yours, revert it or push a fix. If no code changed, check the log for a "
                 "settings or permissions problem.\n"
