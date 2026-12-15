@@ -18,6 +18,7 @@ CREATE TABLE meta (
 );
 INSERT INTO "meta" VALUES('updates_seen_date','1795100420');
 INSERT INTO "meta" VALUES('updates_checked_at','1797309635.5841098');
+INSERT INTO "meta" VALUES('cursor','1582256852811386981');
 CREATE TABLE stages (
     id        INTEGER PRIMARY KEY,
     rally     TEXT NOT NULL,
@@ -92,5 +93,6 @@ CREATE TABLE submissions (
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
 );
+INSERT INTO "submissions" VALUES(1,1582256852811386981,'0DcGaKrfeaNW6HyTBcB8KCmjj70Zklpw','pending',1582260865548419213,'8b0fc389bd5f3fac',NULL,13,'Greece','Elatia',425495,'Alpine - A110 1.8 - 1973','H2',NULL,NULL,NULL,1797310786,1797310787);
 CREATE INDEX idx_entries_stage ON entries (stage_id, user_id, time_ms);
 COMMIT;
