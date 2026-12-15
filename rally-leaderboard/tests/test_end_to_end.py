@@ -1,0 +1,290 @@
+"""
+End-to-end test of the leaderboard bot against a fake Discord.
+
+Each "run" builds a fresh Store from the saved data file and a fresh bot, exactly like
+GitHub Actions does every few minutes. Run from the project folder:
+
+    python tests/test_end_to_end.py
+
+Needs Tesseract installed (it reads the real screenshot in test_screens/).
+"""
+
+import csv
+import os
+import shutil
+import sys
+import tempfile
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path[:0] = [ROOT, HERE]
+
+from fake_discord import BOT_ID, FakeDiscord  # noqa: E402
+from leaderboard import Config, Leaderboard  # noqa: E402
+from screen_reader import ScreenResult, read_results_screen  # noqa: E402
+from store import KeyError_, Store, new_key  # noqa: E402
+
+KEY = new_key()
+
+GUILD, FORUM, SUBMIT, MOD_ROLE = 1, 2, 3, 77
+ALICE, BOB, CARL, DAVE, ERIN, MIA, GUS, HANK = (284920571234567811, 302118640987654312, 411209874561230013, 512398760012345614,
+                                                613498760012345615, 714598760012345616, 815698760012345617, 916798760012345618)
+PEOPLE = (ALICE, BOB, CARL, DAVE, ERIN, MIA, GUS, HANK)
+
+with open(os.path.join(ROOT, "test_screens", "greece_elatia_zeli_1440p.png"), "rb") as f:
+    GREECE_SHOT = f.read()
+FAKE_SHOTS = {  # stand-ins for screenshots we don't have, decoded by fake_reader
+    b"SWEDEN_SPRINT": ScreenResult(True, "Sweden", "Vargasen Sprint", "Lancia - Delta S4 - 1986", "B", None, "03:01.250"),
+    b"SWEDEN_TYPO": ScreenResult(True, "Sweden", "Vargasen Sprlnt", "Lancia - Delta S4 - 1986", "B", None, "02:59.100"),
+    b"SWEDEN_LONG": ScreenResult(True, "Sweden", "Vargasen Sprint Long", "Lancia - Delta S4 - 1986", "B", None, "05:10.000"),
+    b"NOT_RESULTS": ScreenResult(False),
+}
+_ocr_cache = {}
+
+
+def fake_reader(data):
+    if data in FAKE_SHOTS:
+        return FAKE_SHOTS[data]
+    if data not in _ocr_cache:
+        _ocr_cache[data] = read_results_screen(data)
+    return _ocr_cache[data]
+
+
+class FakeSteam:
+    def __init__(self):
+        self.items = [{"gid": "1", "title": "Update 0.7 is out now", "date": 1_763_000_000,
+                       "url": "https://store.steampowered.com/news/1", "contents": "Rally Sweden stages"}]
+
+    def get(self, url, timeout=None, params=None):
+        items = self.items
+
+        class R:
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return {"appnews": {"newsitems": items}}
+        return R()
+
+
+def check(label, condition):
+    print(("PASS " if condition else "FAIL ") + label)
+    if not condition:
+        raise SystemExit(1)
+
+
+def main():
+    work = tempfile.mkdtemp()
+    data_file = os.path.join(work, "times.sql")
+    csv_file = os.path.join(work, "stages.csv")
+    shutil.copy(os.path.join(ROOT, "stages.csv"), csv_file)
+
+    api = FakeDiscord(FORUM, SUBMIT, GUILD, tags=["Greece", "Gravel", "Sweden"])
+    api.members[MIA] = [MOD_ROLE]
+    steam = FakeSteam()
+    cfg = Config(guild_id=GUILD, forum_id=FORUM, submit_id=SUBMIT, mod_role_ids=frozenset({MOD_ROLE}),
+                 stages_csv=csv_file)
+
+    def run():
+        store = Store(data_file, key=KEY)
+        Leaderboard(api, store, cfg, reader=fake_reader, http=steam, checkpoint=store.save).run()
+        store.save()
+        return Store(data_file, key=KEY)  # reopened from disk, like the next GitHub run
+
+    def card_for(message):
+        return next(m for m in api.messages(SUBMIT)
+                    if (m.get("message_reference") or {}).get("message_id") == message["id"] and m["embeds"])
+
+    def thread_named(name):
+        return next(t for t, info in api.threads.items() if info["name"] == name)
+
+    def board_text(thread):
+        return api.channels[thread]["messages"][thread]["embeds"][0]["description"]
+
+    # ---------------------------------------------------------------- run 1: first ever run
+    s = run()
+    check("first run creates one forum post per stage in stages.csv (46)", len(api.threads) == 46)
+    elatia = thread_named("Greece · Elatia - Zeli")
+    check("Greece post gets the Greece and Gravel tags", len(api.threads[elatia]["applied_tags"]) == 2)
+    check("first Steam check records the latest news without announcing it",
+          s.get_meta("updates_seen_date") == "1763000000" and not api.messages(SUBMIT))
+
+    # ---------------------------------------------------------------- run 2: posted while nothing was running
+    alice_shot = api.user_posts(ALICE, image=GREECE_SHOT)
+    bob_shot = api.user_posts(BOB, image=b"NOT_RESULTS")
+    api.user_posts(CARL, content="anyone want to run Greece tonight?")
+    s = run()
+    card = card_for(alice_shot)
+    fields = {f["name"]: f["value"] for f in card["embeds"][0]["fields"]}
+    check("screenshot read: stage, time, car, class",
+          fields["Stage"] == "Greece · Elatia - Zeli" and fields["Time"] == "7:05.495"
+          and fields["Car"] == "Alpine - A110 1.8 - 1973" and fields["Class"] == "H2")
+    check("card pings the poster", card["mention_users"] == [str(ALICE)] and f"<@{ALICE}>" in card["content"])
+    check("card gets the six reaction buttons",
+          sorted(r["emoji"]["name"] for r in card["reactions"]) == sorted(["🌞", "💧", "⛄", "🌗", "✅", "❌"]))
+    bob_reply = [m for m in api.messages(SUBMIT) if (m.get("message_reference") or {}).get("message_id") == bob_shot["id"]]
+    check("non-results image gets a polite rejection", len(bob_reply) == 1 and "results screen" in bob_reply[0]["content"])
+    check("plain chat is ignored", len(api.messages(SUBMIT)) == 5)
+
+    # ---------------------------------------------------------------- run 3: fixes by reply, others' reactions ignored
+    fix = api.user_posts(ALICE, content="car Alpine A110\nclass H2", reply_to=card["id"])
+    api.user_reacts(ALICE, card["id"], "🌞")
+    api.user_reacts(BOB, card["id"], "✅")  # not Bob's card
+    s = run()
+    fields = {f["name"]: f["value"] for f in card_for(alice_shot)["embeds"][0]["fields"]}
+    check("reply fix applied to the card", fields["Car"] == "Alpine A110")
+    check("conditions taken from the poster's reaction", fields["Conditions"] == "Dry")
+    check("fix reply gets a 👍", any(r["emoji"]["name"] == "👍" for r in api.channels[SUBMIT]["messages"][int(fix["id"])]["reactions"]))
+    check("someone else's ✅ doesn't log it", s._one("SELECT status FROM submissions WHERE message_id=?", int(alice_shot["id"]))["status"] == "pending")
+
+    # ---------------------------------------------------------------- run 4: confirm, into an archived thread
+    card_id = int(card["id"])
+    api.threads[elatia]["archived"] = True
+    api.user_reacts(ALICE, card_id, "✅")
+    s = run()
+    proofs = [m for m in api.messages(elatia) if m["attachments"]]
+    check("✅ logs the time and posts the screenshot as proof", len(proofs) == 1 and "7:05.495" in proofs[0]["content"])
+    check("leaderboard shows the time (archived thread reopened)", "7:05.495" in board_text(elatia) and f"<@{ALICE}>" in board_text(elatia))
+    done = api.channels[SUBMIT]["messages"][card_id]
+    check("card turns into the summary", "Logged **7:05.495**" in done["content"] and "P1 of 1" in done["content"] and not done["embeds"])
+    before = len(api.messages(elatia))
+    s = run()
+    check("next run doesn't log it again", len(api.messages(elatia)) == before and s._one("SELECT COUNT(*) n FROM entries")["n"] == 1)
+
+    # ---------------------------------------------------------------- runs 5-6: a stage that isn't on the list yet
+    dave_shot = api.user_posts(DAVE, image=b"SWEDEN_SPRINT")
+    s = run()
+    dave_card = int(card_for(dave_shot)["id"])
+    check("unknown stage flagged as new on the card", "New stage" in card_for(dave_shot)["embeds"][0]["fields"][0]["value"])
+    api.user_reacts(DAVE, dave_card, "⛄")
+    api.user_reacts(DAVE, dave_card, "✅")
+    s = run()
+    sweden = thread_named("Sweden · Vargasen Sprint")
+    check("confirming creates the new stage's leaderboard", "3:01.250" in board_text(sweden))
+    with open(csv_file, encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    check("new stage written back to stages.csv", rows[-1]["stage"] == "Vargasen Sprint" and len(rows) == 47)
+
+    erin_shot = api.user_posts(ERIN, image=b"SWEDEN_TYPO")        # OCR misread of the same stage
+    gus_shot = api.user_posts(GUS, image=b"SWEDEN_LONG")          # a different, longer layout
+    s = run()
+    check("misread name matches the existing stage", card_for(erin_shot)["embeds"][0]["fields"][0]["value"] == "Sweden · Vargasen Sprint")
+    check("a longer layout name is NOT swallowed by a shorter one", "New stage" in card_for(gus_shot)["embeds"][0]["fields"][0]["value"])
+
+    # ---------------------------------------------------------------- run 7: problems the card catches
+    erin_card = int(card_for(erin_shot)["id"])
+    api.user_reacts(ERIN, erin_card, "✅")               # forgot conditions
+    s = run()
+    check("✅ without conditions asks for them", "Pick the conditions" in str(card_for(erin_shot)["embeds"][0]["fields"]))
+    api.user_reacts(ERIN, erin_card, "🌞")
+    api.user_reacts(ERIN, erin_card, "💧")              # two conditions
+    s = run()
+    check("two conditions asks to remove one", "more than one condition" in str(card_for(erin_shot)["embeds"][0]["fields"]))
+    bad = api.user_posts(ERIN, content="time banana", reply_to=erin_card)
+    s = run()
+    check("unreadable fix gets an explanation", any("isn't a time" in m["content"] for m in api.messages(SUBMIT)
+                                                   if (m.get("message_reference") or {}).get("message_id") == bad["id"]))
+    gus_card = int(card_for(gus_shot)["id"])
+    api.user_reacts(GUS, gus_card, "❌")
+    s = run()
+    check("❌ cancels", "cancelled" in api.channels[SUBMIT]["messages"][gus_card]["content"])
+
+    # ---------------------------------------------------------------- run 8: rename and merge via stages.csv
+    with open(csv_file, encoding="utf-8") as f:
+        text = f.read()
+    text = text.replace("Sweden,Vargasen Sprint,,", "Sweden,Vargåsen Sprint,Snow,Vargasen Sprint")
+    with open(csv_file, "w", encoding="utf-8") as f:
+        f.write(text)
+    s = run()
+    check("alias in stages.csv renames the stage in place", api.threads[sweden]["name"] == "Sweden · Vargåsen Sprint"
+          and len(api.threads) == 47)
+    # A duplicate post: a mod added the same stage under a misspelled name...
+    with open(csv_file, "a", encoding="utf-8") as f:
+        f.write("Sweden,Vargasen Sprnt,Snow,\n")
+    s = run()
+    dup = thread_named("Sweden · Vargasen Sprnt")
+    # ...then fixes it: delete that row, list the misspelling as an alias.
+    with open(csv_file, encoding="utf-8") as f:
+        text = f.read().replace("Sweden,Vargasen Sprnt,Snow,\n", "")
+    text = text.replace("Sweden,Vargåsen Sprint,Snow,Vargasen Sprint", "Sweden,Vargåsen Sprint,Snow,Vargasen Sprint|Vargasen Sprnt")
+    with open(csv_file, "w", encoding="utf-8") as f:
+        f.write(text)
+    s = run()
+    check("alias pointing at a second stage merges it and locks its post",
+          api.threads[dup]["locked"] and len(s.all_stages()) == 47)
+
+    # ---------------------------------------------------------------- run 9: commands
+    api.user_posts(BOB, content="!remove 1")
+    api.user_posts(ALICE, content="!mytimes")
+    api.user_posts(MIA, content="!remove 2")
+    api.threads[elatia]["archived"] = True
+    api.user_posts(MIA, content="!refresh")
+    s = run()
+    replies = [m["content"] + str(m.get("embeds")) for m in api.messages(SUBMIT)][-8:]
+    check("non-mod can't remove", any("only mods" in r for r in replies))
+    check("!mytimes lists PBs", any("Greece · Elatia - Zeli" in r and "7:05.495" in r for r in replies))
+    check("mod !remove deletes the entry and its proof post", s.get_entry(2) is None and "3:01.250" not in board_text(sweden))
+    check("!refresh redraws boards even in archived threads", not api.threads[elatia]["archived"])
+
+    # ---------------------------------------------------------------- run 10: expiry, deleted screenshot, crash recovery
+    hank_shot = api.user_posts(HANK, image=GREECE_SHOT)
+    old_shot = api.user_posts(CARL, image=GREECE_SHOT)
+    s = run()
+    old_card = int(card_for(old_shot)["id"])
+    s._write("UPDATE submissions SET created_at = ? WHERE message_id = ?", int(time.time()) - 20 * 86400, int(old_shot["id"]))
+    s.save()
+    hank_card = int(card_for(hank_shot)["id"])
+    del api.channels[SUBMIT]["messages"][int(hank_shot["id"])]
+    api.user_reacts(HANK, hank_card, "🌞")
+    api.user_reacts(HANK, hank_card, "✅")
+    s = run()
+    check("old unconfirmed card expires", "expired" in api.channels[SUBMIT]["messages"][old_card]["content"])
+    check("deleted screenshot cancels instead of logging without proof",
+          "deleted" in api.channels[SUBMIT]["messages"][hank_card]["content"])
+
+    flaky = api.user_posts(CARL, image=GREECE_SHOT)
+    real_send = api.send_message
+    api.send_message = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("Discord hiccup"))
+    s = run()
+    api.send_message = real_send
+    check("a failed screenshot is left for a retry", s._one("SELECT status FROM submissions WHERE message_id=?", int(flaky["id"]))["status"] == "processing")
+    s = run()
+    check("next run retries it and posts the card", s._one("SELECT status FROM submissions WHERE message_id=?", int(flaky["id"]))["status"] == "pending")
+
+    # ---------------------------------------------------------------- run 11: AC Rally update announcements
+    s = Store(data_file, key=KEY)
+    s.set_meta("updates_checked_at", 0)
+    s.save()
+    steam.items = steam.items + [
+        {"gid": "2", "title": "Winter sale: 30% off", "date": 1_766_000_000, "url": "u2", "contents": "Big discounts"},
+        {"gid": "3", "title": "Update 0.8 is out now", "date": 1_766_100_000, "url": "https://store.steampowered.com/news/3",
+         "contents": "Two new stages in Rally Portugal"}]
+    s = run()
+    news = [m["content"] for m in api.messages(SUBMIT) if m["content"].startswith("📣")]
+    check("new update announced once, sale skipped", len(news) == 1 and "Update 0.8" in news[0] and "mentions stages" in news[0])
+    s = run()
+    check("daily throttle: no repeat announcement", len([m for m in api.messages(SUBMIT) if m["content"].startswith("📣")]) == 1)
+
+    # ---------------------------------------------------------------- the data file
+    with open(data_file, encoding="utf-8") as f:
+        dump = f.read()
+    check("data saved as readable SQL text", dump.startswith("BEGIN TRANSACTION;") and "INSERT INTO \"entries\"" in dump)
+    check("no Discord user ID appears anywhere in the saved file", not any(str(p) in dump for p in PEOPLE))
+    check("same member always gets the same token (best-per-member still works)",
+          len({r["user_id"] for r in Store(data_file, key=KEY).board(s.get_stage(1)["id"])}) <= 1)
+    try:
+        Store(data_file, key=new_key()).get_entry(1)
+        check("wrong key is refused", False)
+    except KeyError_ as e:
+        check("wrong key is refused with a clear message", "doesn't match" in str(e))
+    try:
+        Store(data_file, key="")
+        check("missing key is refused", False)
+    except KeyError_ as e:
+        check("missing key is refused with a clear message", "Missing DATA_KEY" in str(e))
+    print(f"\nAll checks passed. {len(api.calls)} fake API calls, data file {len(dump) // 1024} KB.")
+
+
+if __name__ == "__main__":
+    main()

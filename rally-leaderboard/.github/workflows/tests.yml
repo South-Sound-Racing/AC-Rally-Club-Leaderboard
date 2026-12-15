@@ -1,0 +1,63 @@
+name: Tests
+
+# Runs the test suite on every pull request and every code change pushed to main.
+# The bot's own data commits (data/, stages.csv) don't trigger it.
+on:
+  pull_request:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "data/**"
+      - "stages.csv"
+      - "**.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read   # lets the alert step see earlier test results
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install Tesseract OCR
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq tesseract-ocr
+
+      - name: Install Python packages
+        run: pip install -r requirements.txt
+
+      - name: Discord client tests
+        run: python tests/test_discord_api.py
+
+      - name: Alert logic tests
+        run: python tests/test_alerts.py
+
+      - name: Screenshot reader check
+        run: |
+          python screen_reader.py test_screens/*.png | tee reader.txt
+          grep -q "time='07:05.495'" reader.txt
+
+      - name: Full bot scenario against a fake Discord
+        run: python tests/test_end_to_end.py
+
+      # Tell the club in Discord when a change breaks the tests (and when they pass again).
+      - name: Alert in Discord
+        if: always()
+        env:
+          ALERT_KIND: tests
+          ALERT_WORKFLOW: tests.yml
+          JOB_STATUS: ${{ job.status }}
+          ALERT_BRANCH: ${{ github.head_ref || github.ref_name }}
+          ALERT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
+          ALERT_ROLE_ID: ${{ vars.ALERT_ROLE_ID }}
+          GH_TOKEN: ${{ github.token }}
+        run: python tools/alert.py
