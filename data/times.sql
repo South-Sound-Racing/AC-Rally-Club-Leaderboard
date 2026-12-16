@@ -19,7 +19,7 @@ CREATE TABLE meta (
 );
 INSERT INTO "meta" VALUES('updates_seen_date','1795100420');
 INSERT INTO "meta" VALUES('updates_checked_at','1797309635.5841098');
-INSERT INTO "meta" VALUES('cursor','1582582309960548555');
+INSERT INTO "meta" VALUES('cursor','1582594297176268934');
 INSERT INTO "meta" VALUES('standings_message_id','1582275773048291431');
 INSERT INTO "meta" VALUES('standings_hash','3c1afb1967a3f8b9');
 CREATE TABLE stages (
