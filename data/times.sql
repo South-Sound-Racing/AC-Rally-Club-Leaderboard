@@ -12,7 +12,6 @@ CREATE TABLE entries (
     proof_url        TEXT,
     created_at       INTEGER NOT NULL
 );
-INSERT INTO "entries" VALUES(1,13,'0DcGaKrfeaNW6HyTBcB8KCmjj70Zklpw',425495,'Alpine - A110 1.8 - 1973','H2','Dry',1582255893888766118,1582268143370240092,'https://discord.com/channels/1425926912693239900/1582255893888766118/1582268143370240092',1797312522);
 INSERT INTO "entries" VALUES(2,11,'EPO5Eu0sLYMO2hQIx4tGPTHLg_M_O6md',483297,'Subaru - Impreza S3 - 1993',NULL,'Dry · Day',1582255891179380838,1582600651475525683,'https://discord.com/channels/1425926912693239900/1582255891179380838/1582600651475525683',1797391798);
 CREATE TABLE meta (
     key   TEXT PRIMARY KEY,
@@ -20,9 +19,9 @@ CREATE TABLE meta (
 );
 INSERT INTO "meta" VALUES('updates_seen_date','1795100420');
 INSERT INTO "meta" VALUES('updates_checked_at','1797309635.5841098');
-INSERT INTO "meta" VALUES('cursor','1582603020686852139');
+INSERT INTO "meta" VALUES('cursor','1582604039793807391');
 INSERT INTO "meta" VALUES('standings_message_id','1582275773048291431');
-INSERT INTO "meta" VALUES('standings_hash','2e16afe15867074d');
+INSERT INTO "meta" VALUES('standings_hash','2b0ba96ec5bb273f');
 INSERT INTO "meta" VALUES('latest_change','{"user": "EPO5Eu0sLYMO2hQIx4tGPTHLg_M_O6md", "place": 1, "stage_id": 11, "gained": 3, "entry_id": 2}');
 CREATE TABLE stages (
     id        INTEGER PRIMARY KEY,
