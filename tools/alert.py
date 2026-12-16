@@ -8,10 +8,12 @@ ALERT_WEBHOOK_URL secret), so alerts work even when the bot itself is broken.
                   who made it. Alerts once more when tests pass again on that branch.
   Bot workflow:   alerts on the 2nd failed run in a row (a single failure is usually a
                   passing Discord or GitHub hiccup), then once more when it recovers.
+                  Also reminds officers before the scheduler token expires (see token_reminder).
 """
 
 import os
 import sys
+from datetime import date, datetime, timezone
 
 import requests
 
@@ -39,6 +41,39 @@ def decide(kind: str, current: str, previous: list) -> str:
     if current == "failure":
         return "broken" if streak == 1 else ""      # exactly the 2nd failure in a row
     return "fixed" if streak >= 2 else ""            # recovering after we raised the alarm
+
+
+REMIND_DAYS = {30, 14, 7, 3, 2, 1}
+REMIND_HOUR_UTC = 17   # 9 or 10 AM Pacific
+
+
+def token_reminder(expires: str, now: datetime) -> str:
+    """Message to post if the outside scheduler's GitHub token is about to expire, else "".
+
+    The bot runs about every 10 minutes and keeps no memory between runs, so it posts only
+    from the first run after 17:00 UTC (minute < 10) on the reminder days. A missed day is
+    fine: the next reminder day catches it.
+    """
+    try:
+        expiry = date.fromisoformat((expires or "").strip())
+    except ValueError:
+        return ""
+    if now.hour != REMIND_HOUR_UTC or now.minute >= 10:
+        return ""
+    days_left = (expiry - now.date()).days
+    if days_left not in REMIND_DAYS:
+        return ""
+    when = "tomorrow" if days_left == 1 else f"in {days_left} days"
+    return (f"🔑 **The leaderboard bot's scheduler token expires {when}** ({expiry.isoformat()}).\n"
+            "Without it the bot stops running on its own, silently. Make a new token, paste it into the "
+            "cron-job.org job, and update the TRIGGER_TOKEN_EXPIRES variable in the repo. "
+            "Steps are in the bot guide under Running it > The outside scheduler.")
+
+
+def post(webhook: str, text: str, role: str):
+    body = {"content": f"<@&{role}> {text}" if role else text,
+            "allowed_mentions": {"roles": [role]} if role else {"parse": []}}
+    requests.post(webhook, json=body, timeout=30).raise_for_status()
 
 
 def github(path: str, **params):
@@ -97,6 +132,14 @@ def main() -> int:
     if not webhook:
         print("ALERT_WEBHOOK_URL isn't set, so no Discord alert was sent.")
         return 0
+    role = os.getenv("ALERT_ROLE_ID", "").strip()
+    if kind == "bot":
+        now = (datetime.fromisoformat(os.environ["ALERT_NOW"]) if os.getenv("ALERT_NOW")
+               else datetime.now(timezone.utc))
+        reminder = token_reminder(os.getenv("TRIGGER_TOKEN_EXPIRES", ""), now)
+        if reminder:
+            post(webhook, reminder, role)
+            print("Sent token expiry reminder.")
     ctx = {
         "repo": os.environ["GITHUB_REPOSITORY"],
         "branch": os.environ["ALERT_BRANCH"],
@@ -110,12 +153,7 @@ def main() -> int:
     if not verdict:
         print(f"No alert needed ({kind}: {current}, earlier runs: {previous[:3]}).")
         return 0
-    text = build_message(kind, verdict, ctx)
-    role = os.getenv("ALERT_ROLE_ID", "").strip()
-    body = {"content": f"<@&{role}> {text}" if role else text,
-            "allowed_mentions": {"roles": [role]} if role else {"parse": []}}
-    r = requests.post(webhook, json=body, timeout=30)
-    r.raise_for_status()
+    post(webhook, build_message(kind, verdict, ctx), role)
     print(f"Sent '{verdict}' alert to Discord.")
     return 0
 

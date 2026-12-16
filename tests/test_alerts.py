@@ -34,6 +34,16 @@ check("bot: recovery after the alert says fixed", alert.decide("bot", S, [F, F, 
 check("bot: recovery after a single hiccup stays quiet", alert.decide("bot", S, [F, S]) == "")
 check("bot: first ever run failing stays quiet", alert.decide("bot", F, []) == "")
 
+# ------------------------------------------------------------------ scheduler token reminder
+from datetime import datetime  # noqa: E402
+at = lambda d, h=17, m=3: datetime(2027, 1, d, h, m)
+check("reminds 30 days out", "in 30 days" in alert.token_reminder("2027-01-31", at(1)))
+check("reminds the day before", "tomorrow" in alert.token_reminder("2027-01-31", at(30)))
+check("quiet on other days", alert.token_reminder("2027-01-31", at(2)) == "")
+check("only once a day (first run after 17:00 UTC)", alert.token_reminder("2027-01-31", at(1, 17, 13)) == ""
+      and alert.token_reminder("2027-01-31", at(1, 9)) == "")
+check("no reminder without an expiry date set", alert.token_reminder("", at(1)) == "")
+
 # ------------------------------------------------------------------ the full send path, with GitHub and Discord faked
 COMMITS = {
     "abc1234def": {"sha": "abc1234def", "html_url": "https://github.com/club/repo/commit/abc1234def",
@@ -71,13 +81,13 @@ class FakeHTTP:
         return FakeResponse({})
 
 
-def send(kind, status, runs, event="push", branch="main", role="555"):
+def send(kind, status, runs, event="push", branch="main", role="555", expires="", now="2027-01-01T09:00:00+00:00"):
     http = FakeHTTP([{"id": 1, "conclusion": "in_progress"}, *({"id": i + 2, "conclusion": c} for i, c in enumerate(runs))])
     alert.requests = http
     os.environ.update(ALERT_KIND=kind, JOB_STATUS=status, ALERT_WEBHOOK_URL="https://discord.test/hook",
                       ALERT_ROLE_ID=role, GITHUB_REPOSITORY="club/repo", ALERT_BRANCH=branch, ALERT_SHA="abc1234def",
                       GITHUB_EVENT_NAME=event, GITHUB_SERVER_URL="https://github.com", GITHUB_RUN_ID="1",
-                      ALERT_WORKFLOW=f"{kind}.yml", GH_TOKEN="t")
+                      ALERT_WORKFLOW=f"{kind}.yml", GH_TOKEN="t", TRIGGER_TOKEN_EXPIRES=expires, ALERT_NOW=now)
     alert.main()
     return http.posts
 
@@ -95,6 +105,8 @@ check("bot alert names the last real code change, not the bot's own data commits
       "The leaderboard bot is failing" in posts[0]["content"] and "Tweak card text" in posts[0]["content"])
 check("bot recovering posts a fixed message", "working again" in send("bot", "success", [F, F])[0]["content"])
 check("nothing sent when no alert is needed", send("bot", "success", [S, S]) == [])
+posts = send("bot", "success", [S, S], expires="2027-01-08", now="2027-01-01T17:03:00+00:00")
+check("bot run posts the token reminder on a reminder day", len(posts) == 1 and "expires in 7 days" in posts[0]["content"])
 os.environ["ALERT_WEBHOOK_URL"] = ""
 check("no webhook configured: skips quietly", alert.main() == 0)
 
