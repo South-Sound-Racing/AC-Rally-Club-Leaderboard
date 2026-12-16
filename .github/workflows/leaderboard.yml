@@ -1,10 +1,13 @@
 name: Leaderboard bot
 
 on:
+  # The main trigger is an outside scheduler (cron-job.org) calling Run workflow every
+  # 10 minutes, because GitHub's own scheduler never started for this repo. The schedule
+  # below stays as a backup in case GitHub's scheduler ever kicks in. Overlapping runs
+  # just wait their turn (see concurrency).
   schedule:
-    - cron: "3-59/10 * * * *"   # every 10 minutes (GitHub may start scheduled runs a few minutes late)
-    - cron: "23 7 1 * *"     # 1st of each month: keepalive, see the last step
-  workflow_dispatch:          # lets you run it by hand from the Actions tab
+    - cron: "3-59/10 * * * *"
+  workflow_dispatch:          # Run workflow button, and what cron-job.org calls
 
 # Never run two passes at once. A run that starts while another is going waits its turn.
 concurrency:
@@ -12,7 +15,7 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: write   # commit data/times.sql and stages.csv back to the repo
+  contents: write   # commit data/times.sql, stages.csv and cars.csv back to the repo
   actions: write    # keepalive step re-enables this workflow
 
 jobs:
@@ -50,16 +53,22 @@ jobs:
           STANDINGS_SIZE: ${{ vars.STANDINGS_SIZE || '25' }}
         run: python run.py
 
+      # GitHub switches off workflows in public repos after 60 days without activity.
+      # This file holds the current month, so it changes (and gets committed) once a month,
+      # however the run was started.
       - name: Monthly heartbeat
-        if: github.event.schedule == '23 7 1 * *'
-        run: date -u +"%Y-%m-%dT%H:%M:%SZ" > data/heartbeat.txt
+        id: heartbeat
+        run: |
+          before="$(cat data/heartbeat.txt 2>/dev/null || true)"
+          date -u +%Y-%m > data/heartbeat.txt
+          if [ "$before" != "$(cat data/heartbeat.txt)" ]; then echo "new_month=true" >> "$GITHUB_OUTPUT"; fi
 
       - name: Save data back to the repo
         if: always()   # save even if the bot step failed, so nothing posted to Discord gets repeated
         run: |
           git config user.name "leaderboard-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data stages.csv
+          git add data stages.csv cars.csv
           if git diff --cached --quiet; then
             echo "No data changes."
             exit 0
@@ -72,10 +81,9 @@ jobs:
           echo "Couldn't push data after 3 tries" >&2
           exit 1
 
-      # GitHub turns off scheduled workflows in public repos after 60 days without activity.
-      # Once a month the heartbeat commit above plus this re-enable keep the schedule alive.
-      - name: Keep the schedule alive
-        if: github.event.schedule == '23 7 1 * *'
+      # Once a month, alongside the heartbeat commit, re-enable this workflow for good measure.
+      - name: Keep the workflow alive
+        if: steps.heartbeat.outputs.new_month == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow enable leaderboard.yml --repo "${{ github.repository }}"
@@ -91,5 +99,7 @@ jobs:
           ALERT_SHA: ${{ github.sha }}
           ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
           ALERT_ROLE_ID: ${{ vars.ALERT_ROLE_ID }}
+          TRIGGER_TOKEN_EXPIRES: ${{ vars.TRIGGER_TOKEN_EXPIRES }}
           GH_TOKEN: ${{ github.token }}
-        run: python tools/alert.py
+        # Installs its own needs, so alerts still go out when an earlier step failed.
+        run: pip install -q requests && python tools/alert.py

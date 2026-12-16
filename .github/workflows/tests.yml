@@ -9,6 +9,7 @@ on:
     paths-ignore:
       - "data/**"
       - "stages.csv"
+      - "cars.csv"
       - "**.md"
   workflow_dispatch:
 
@@ -41,9 +42,7 @@ jobs:
         run: python tests/test_alerts.py
 
       - name: Screenshot reader check
-        run: |
-          python screen_reader.py test_screens/*.png | tee reader.txt
-          grep -q "time='07:05.495'" reader.txt
+        run: python tests/test_screen_reader.py
 
       - name: Full bot scenario against a fake Discord
         run: python tests/test_end_to_end.py
@@ -60,4 +59,5 @@ jobs:
           ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
           ALERT_ROLE_ID: ${{ vars.ALERT_ROLE_ID }}
           GH_TOKEN: ${{ github.token }}
-        run: python tools/alert.py
+        # Installs its own needs, so alerts still go out when an earlier step failed.
+        run: pip install -q requests && python tools/alert.py
