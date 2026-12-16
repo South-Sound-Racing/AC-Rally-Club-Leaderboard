@@ -101,8 +101,8 @@ INSERT INTO "submissions" VALUES(1,1582256852811386981,'0DcGaKrfeaNW6HyTBcB8KCmj
 INSERT INTO "submissions" VALUES(2,1582582309960548555,'EPO5Eu0sLYMO2hQIx4tGPTHLg_M_O6md','rejected',NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,1797389670,1797389671,NULL,NULL);
 INSERT INTO "submissions" VALUES(3,1582597489167573004,'EPO5Eu0sLYMO2hQIx4tGPTHLg_M_O6md','rejected',NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,1797391094,1797391095,NULL,NULL);
 INSERT INTO "submissions" VALUES(4,1582599251257724970,'EPO5Eu0sLYMO2hQIx4tGPTHLg_M_O6md','logged',1582599470015713281,'6906ecfe074be8b3',NULL,11,'Greece','Elatia - Zeli',483297,'Subaru - Impreza S3 - 1993',NULL,NULL,NULL,2,1797391515,1797391799,'Dry','Day');
-INSERT INTO "submissions" VALUES(5,1582604393193144400,'0DcGaKrfeaNW6HyTBcB8KCmjj70Zklpw','pending',1582604784517779568,'ff8222dbd4751d47',NULL,13,'Greece','Elatia',NULL,NULL,NULL,NULL,'Couldn''t find your highlighted row.
+INSERT INTO "submissions" VALUES(5,1582604393193144400,'0DcGaKrfeaNW6HyTBcB8KCmjj70Zklpw','cancelled',1582604784517779568,'ff8222dbd4751d47',NULL,13,'Greece','Elatia',NULL,NULL,NULL,NULL,'Couldn''t find your highlighted row.
 Elatia - Zeli is a different stage. If that''s the one you drove, reply `stage Greece · Elatia - Zeli`.
-Elatia Reverse is a different stage. If that''s the one you drove, reply `stage Greece · Elatia Reverse`.',NULL,1797392782,1797392823,'Dry','Day');
+Elatia Reverse is a different stage. If that''s the one you drove, reply `stage Greece · Elatia Reverse`.',NULL,1797392782,1797393726,'Dry','Day');
 CREATE INDEX idx_entries_stage ON entries (stage_id, user_id, time_ms);
 COMMIT;
