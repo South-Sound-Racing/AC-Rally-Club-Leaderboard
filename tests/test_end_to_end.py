@@ -358,6 +358,7 @@ def main():
     from leaderboard import stage_weathers
     check("a stage without a weather list defaults to Dry and Wet", stage_weathers(greece) == ("Dry", "Wet"))
     car_class_scenario()
+    stage_matching_checks()
     print(f"\nAll checks passed. {len(api.calls)} fake API calls, data file {len(dump) // 1024} KB.")
 
 
@@ -408,6 +409,26 @@ def car_class_scenario():
     _, fields = card_fields(short)
     check("a title read as just 'Elatia' warns that Elatia - Zeli is a different stage",
           fields["Stage"] == "Greece · Elatia" and "`stage Greece · Elatia - Zeli`" in fields.get("Notes", ""))
+
+
+def stage_matching_checks():
+    """Reads snap to the closest real stage; only reads far from every stage count as new."""
+    work = tempfile.mkdtemp()
+    cfg = Config(guild_id=GUILD, forum_id=FORUM, submit_id=SUBMIT, mod_role_ids=frozenset(),
+                 stages_csv=os.path.join(ROOT, "stages.csv"), cars_csv=os.path.join(work, "cars.csv"), check_updates=False)
+    bot = Leaderboard(FakeDiscord(FORUM, SUBMIT, GUILD, tags=[]), Store(os.path.join(work, "t.sql"), key=KEY), cfg)
+    bot.sync_stages()
+    for rally, read, expected in [
+        ("Greece", "Elctia - Zeli", "Elatia - Zeli"),          # misread letter, from a real 819p screenshot
+        ("Greece", "Elatia - Zeli cat", "Elatia - Zeli"),      # scenery scraps after the name
+        ("Greece", "Elatia - ze", "Elatia - Zeli"),            # end of the name half read
+        ("Greece", "Elatia", "Elatia"),                        # the shorter stage is still its own stage
+        ("Grecce", "Zeli - Elatia", "Zeli - Elatia"),
+        ("Monte Carlo", "Turini - Peira Cava", "Turini - Peïra Cava"),
+        ("Sweden", "Vargasen Sprint", None),                   # not on the list yet: a new stage
+    ]:
+        hit = bot.match_stage(rally, read)
+        check(f"'{read}' matches {expected or 'nothing (new stage)'}", (hit and hit["stage"]) == expected)
 
 
 if __name__ == "__main__":

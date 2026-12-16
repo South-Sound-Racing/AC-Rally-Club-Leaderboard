@@ -84,6 +84,8 @@ def _header_key(text) -> Optional[str]:
     word = re.sub(r"[^a-z]", "", text.lower())
     if word in COLUMN_ORDER or word == "model":
         return word
+    if word == "cor":
+        return "car"  # common misread of the header at small sizes
     if len(word) >= 4:
         m = difflib.get_close_matches(word, COLUMN_ORDER + ["model"], n=1, cutoff=0.8)
         return m[0] if m else None
@@ -111,8 +113,18 @@ def _find_columns(img) -> Optional[dict]:
     line_y = max((y for _, _, y in hits), key=lambda y: sum(abs(y - y2) <= 12 for _, _, y2 in hits))
     words = {}
     for key, x, y in hits:
-        if abs(y - line_y) <= 12 and key not in words:
-            words[key] = (x, y)
+        if abs(y - line_y) <= 12:
+            words.setdefault(key, []).append((x, y))
+    # A header word can turn up twice (scenery read as "pos"). Keep the copy that
+    # sits in the right order relative to Player.
+    px = words["player"][0][0] if "player" in words else None
+    for key in list(words):
+        options = words[key]
+        if px is not None and key != "player":
+            before = COLUMN_ORDER.index(key) < COLUMN_ORDER.index("player") if key in COLUMN_ORDER else False
+            fitting = [o for o in options if (o[0] < px) == before]
+            options = fitting or options
+        words[key] = min(options, key=lambda o: o[0]) if key in ("pos", "player") else options[0]
     if "car" not in words and "model" in words:
         x, y = words["model"]
         words["car"] = (x - 45, y)
@@ -154,10 +166,14 @@ def _find_player_row(img, cols) -> Optional[int]:
     y0 = cols["header_y"] + 25
     region = img[y0:, x1:x2].astype(int)
     b, g, r = region[:, :, 0], region[:, :, 1], region[:, :, 2]
-    # The player's names are bright red text. The menu cursor paints a whole row
-    # dark red behind white text, which this deliberately does not count.
-    red = (r > 170) & (r - np.maximum(g, b) > 120)
-
+    red = (r > 110) & (r - np.maximum(g, b) > 50)
+    # The menu cursor paints a whole row dark red behind white text. Its red also
+    # fills the empty gap between the position number and the flags, where a row
+    # of red names stays dark, so rows whose gap is red are the cursor, not you.
+    gx1, gx2 = cols["pos"] + 90, cols["player"] - 15
+    gap = img[y0:, gx1:gx2].astype(int)
+    gap_red = ((gap[:, :, 2] > 90) & (gap[:, :, 2] - np.maximum(gap[:, :, 0], gap[:, :, 1]) > 40)).mean(axis=1)
+    red[gap_red > 0.5] = False
     profile = red.sum(axis=1)
     best, best_score, start = None, 0, None
     for y, v in enumerate(np.append(profile, 0)):
@@ -173,32 +189,56 @@ def _find_player_row(img, cols) -> Optional[int]:
     return best + y0
 
 
-def _read_title(img):
-    """Return (rally, stage) from the title line, e.g. ('Greece', 'Elatia - Zeli')."""
+def _title_words(img):
+    """OCR the title strip several ways and merge the words by position.
+
+    Small or compressed screenshots blur the thin title letters, and each way of
+    cleaning the strip up loses a different word ("Elctia -" one way, "- Zeli"
+    another). Merging keeps the most confident read at each spot on the line.
+    Returns [(x, word, confidence)] left to right, x in 1440p pixels.
+    """
     y1, y2 = TITLE_BAND
     region = img[y1:y2].astype(int)
     lo, hi = region.min(axis=2), region.max(axis=2)
-    white = ((lo > 200) & (hi - lo < 35)).astype(np.uint8) * 255
-    page = 255 - white
-    page = cv2.copyMakeBorder(page, 20, 20, 20, 20, cv2.BORDER_CONSTANT, value=255)
-    d = pytesseract.image_to_data(page, config="--psm 11", output_type=pytesseract.Output.DICT)
-    words = [(left, text.strip(), int(conf)) for text, left, conf in zip(d["text"], d["left"], d["conf"])
-             if text.strip() and int(conf) > 40]
-    words.sort()
-    # The line starts with the rally name in capitals. Take it plus the words that follow
-    # closely after it, which drops stray hits from the background scenery.
-    start = next((i for i, (_, t, _) in enumerate(words) if len(t) >= 3 and t.isupper() and t.isalpha()), None)
+    found = []
+    for cutoff in (200, 170):
+        page = 255 - ((lo > cutoff) & (hi - lo < 45)).astype(np.uint8) * 255
+        for scale in (1, 2):
+            p = cv2.resize(page, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC) if scale > 1 else page
+            p = cv2.copyMakeBorder(p, 20, 20, 20, 20, cv2.BORDER_CONSTANT, value=255)
+            d = pytesseract.image_to_data(p, config="--psm 11", output_type=pytesseract.Output.DICT)
+            for text, left, width, conf in zip(d["text"], d["left"], d["width"], d["conf"]):
+                text, conf = text.strip(), float(conf)
+                # Title words are letters (accents allowed), a dash, or names like "St." and "d'Alart".
+                if conf > 40 and text and re.fullmatch(r"[^\W\d_][\w.'’-]*|[-–—]", text):
+                    x = (left - 20) / scale
+                    found.append((x, x + (width / scale), text, conf))
+    merged = []
+    for x, x2, text, conf in sorted(found, key=lambda w: -w[3]):
+        if all(x2 <= mx or x >= mx2 for mx, mx2, _, _ in merged):   # no overlap with a better word
+            merged.append((x, x2, text, conf))
+    merged.sort()
+    return merged
+
+
+def _read_title(img):
+    """Return (rally, stage) from the title line, e.g. ('Greece', 'Elatia - Zeli')."""
+    words = _title_words(img)
+    # The line starts with the rally name in capitals.
+    start = next((i for i, w in enumerate(words) if len(w[2]) >= 3 and w[2].isupper() and w[2].isalpha()), None)
     if start is None:
         return None, None
-    line = [words[start][1]]
-    for _, text, _ in words[start + 1:]:
+    line, last_end = [], None
+    for x, x2, text, _ in words[start:]:
+        if last_end is not None and x - last_end > 90:
+            break  # a big gap means the title has ended; anything after is scenery
         line.append(text)
-    tokens = " ".join(line).split()
+        last_end = x2
     rally_tokens = []
-    while tokens and tokens[0].isupper() and tokens[0].replace("-", "").isalpha():
-        rally_tokens.append(tokens.pop(0))
+    while line and line[0].isupper() and line[0].replace("-", "").isalpha():
+        rally_tokens.append(line.pop(0))
     rally = " ".join(rally_tokens).title() or None
-    stage = re.sub(r"\s+", " ", " ".join(tokens)).strip(" -") or None
+    stage = re.sub(r"[–—]", "-", re.sub(r"\s+", " ", " ".join(line))).strip(" -") or None
     return rally, stage
 
 

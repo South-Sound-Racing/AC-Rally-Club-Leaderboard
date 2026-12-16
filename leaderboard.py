@@ -245,25 +245,40 @@ class Leaderboard:
 
     # ============================================================ stages
 
-    def match_stage(self, rally: Optional[str], stage: Optional[str], cutoff: float = 0.85):
-        """Match a rally and stage (from OCR or typed) to a known stage, aliases included."""
+    def match_stage(self, rally: Optional[str], stage: Optional[str], cutoff: float = 0.88):
+        """Snap a rally and stage (from OCR or typed) to the closest real stage, aliases included.
+
+        Stage names in the game are fixed, so a read that is close to one is that
+        stage with a few misread letters ("Elctia - Zeli"). Scenery read after the
+        name shows up as lowercase scraps ("Elatia - Zeli cat"), which are dropped
+        if the full read isn't close enough. Only a read far from every known stage
+        (a stage from a new game update) comes back as None.
+        """
         s_norm = norm(stage)
         if not s_norm:
             return None
         stages = self.store.all_stages()
-        by_name, by_full = {}, {}
-        for s in stages:
-            for name in stage_names(s):
-                by_name.setdefault(norm(name), s)
-                by_full.setdefault(norm(f"{s['rally']} {name}"), s)
-        if s_norm in by_name:
-            return by_name[s_norm]
-        if rally:
-            hit = close_match(norm(f"{rally} {stage}"), by_full, cutoff)
-            if hit:
-                return by_full[hit]
-        hit = close_match(s_norm, by_name, cutoff)
-        return by_name[hit] if hit else None
+        rallies = {norm(s["rally"]) for s in stages}
+        r_hit = difflib.get_close_matches(norm(rally), rallies, n=1, cutoff=0.8) if rally else []
+        pool = [s for s in stages if not r_hit or norm(s["rally"]) == r_hit[0]]
+        names = [(norm(name), s) for s in pool for name in stage_names(s)]
+        for name, s in names:
+            if name == s_norm:
+                return s
+        words = (stage or "").split()
+        while True:
+            query = norm(" ".join(words))
+            scored = [(difflib.SequenceMatcher(None, query, name).ratio(), len(name), s) for name, s in names]
+            if scored:
+                score, _, best = max(scored, key=lambda t: (round(t[0], 3), t[1]))
+                if score >= cutoff:
+                    return best
+            # Drop one trailing scrap and try again. Capitalized words are kept, since
+            # "Vargasen Sprint Long" is a real, different stage from "Vargasen Sprint".
+            if len(words) > 1 and (words[-1].islower() or not any(c.isalpha() for c in words[-1])):
+                words = words[:-1]
+                continue
+            return None
 
     def match_stage_text(self, text: str):
         """Typed text like 'Greece · Elatia - Zeli' or just 'Elatia - Zeli'."""
