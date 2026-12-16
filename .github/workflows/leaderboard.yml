@@ -46,6 +46,8 @@ jobs:
           BOARD_SIZE: ${{ vars.BOARD_SIZE || '20' }}
           CARD_EXPIRY_DAYS: ${{ vars.CARD_EXPIRY_DAYS || '14' }}
           CHECK_GAME_UPDATES: ${{ vars.CHECK_GAME_UPDATES || 'true' }}
+          LEADERBOARD_CHANNEL_ID: ${{ vars.LEADERBOARD_CHANNEL_ID }}
+          STANDINGS_SIZE: ${{ vars.STANDINGS_SIZE || '25' }}
         run: python run.py
 
       - name: Monthly heartbeat
