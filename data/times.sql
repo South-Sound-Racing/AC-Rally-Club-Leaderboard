@@ -20,7 +20,7 @@ CREATE TABLE meta (
 );
 INSERT INTO "meta" VALUES('updates_seen_date','1795100420');
 INSERT INTO "meta" VALUES('updates_checked_at','1797309635.5841098');
-INSERT INTO "meta" VALUES('cursor','1582599470015713281');
+INSERT INTO "meta" VALUES('cursor','1582603020686852139');
 INSERT INTO "meta" VALUES('standings_message_id','1582275773048291431');
 INSERT INTO "meta" VALUES('standings_hash','2e16afe15867074d');
 INSERT INTO "meta" VALUES('latest_change','{"user": "EPO5Eu0sLYMO2hQIx4tGPTHLg_M_O6md", "place": 1, "stage_id": 11, "gained": 3, "entry_id": 2}');
