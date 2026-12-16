@@ -34,7 +34,10 @@ PEOPLE = (ALICE, BOB, CARL, DAVE, ERIN, MIA, GUS, HANK)
 
 with open(os.path.join(ROOT, "test_screens", "greece_elatia_zeli_1440p.png"), "rb") as f:
     GREECE_SHOT = f.read()
+with open(os.path.join(ROOT, "test_screens", "greece_elatia_zeli_offline_1080p.png"), "rb") as f:
+    OFFLINE_SHOT = f.read()  # no Class column, menu cursor on another driver's row
 FAKE_SHOTS = {  # stand-ins for screenshots we don't have, decoded by fake_reader
+    b"GREECE_SHORT": ScreenResult(True, "Greece", "Elatia", "Alpine - A110 1.8 - 1973", "H2", None, "07:05.495"),
     b"SWEDEN_SPRINT": ScreenResult(True, "Sweden", "Vargasen Sprint", "Lancia - Delta S4 - 1986", "B", None, "03:01.250"),
     b"SWEDEN_TYPO": ScreenResult(True, "Sweden", "Vargasen Sprlnt", "Lancia - Delta S4 - 1986", "B", None, "02:59.100"),
     b"SWEDEN_LONG": ScreenResult(True, "Sweden", "Vargasen Sprint Long", "Lancia - Delta S4 - 1986", "B", None, "05:10.000"),
@@ -80,13 +83,15 @@ def main():
     data_file = os.path.join(work, "times.sql")
     csv_file = os.path.join(work, "stages.csv")
     shutil.copy(os.path.join(ROOT, "stages.csv"), csv_file)
+    cars_file = os.path.join(work, "cars.csv")
+    shutil.copy(os.path.join(ROOT, "cars.csv"), cars_file)
 
     api = FakeDiscord(FORUM, SUBMIT, GUILD, tags=["Greece", "Gravel", "Sweden"])
     api.members[MIA] = [MOD_ROLE]
     api.channels[LB] = {"id": LB, "messages": {}}
     steam = FakeSteam()
     cfg = Config(guild_id=GUILD, forum_id=FORUM, submit_id=SUBMIT, mod_role_ids=frozenset({MOD_ROLE}), standings_channel_id=LB,
-                 stages_csv=csv_file)
+                 stages_csv=csv_file, cars_csv=cars_file)
 
     def run():
         store = Store(data_file, key=KEY)
@@ -352,7 +357,57 @@ def main():
           greece["stage"] == "Elatia - Zeli" and "weather" in greece and greece["weather"] is None)
     from leaderboard import stage_weathers
     check("a stage without a weather list defaults to Dry and Wet", stage_weathers(greece) == ("Dry", "Wet"))
+    car_class_scenario()
     print(f"\nAll checks passed. {len(api.calls)} fake API calls, data file {len(dump) // 1024} KB.")
+
+
+def car_class_scenario():
+    """Classes come from cars.csv when the screen has no Class column, and the list learns new cars."""
+    work = tempfile.mkdtemp()
+    data_file, csv_file, cars_file = (os.path.join(work, n) for n in ("times.sql", "stages.csv", "cars.csv"))
+    shutil.copy(os.path.join(ROOT, "stages.csv"), csv_file)
+    with open(cars_file, "w", encoding="utf-8") as f:
+        f.write("car,class\n")
+    api = FakeDiscord(FORUM, SUBMIT, GUILD, tags=["Greece", "Gravel"])
+    cfg = Config(guild_id=GUILD, forum_id=FORUM, submit_id=SUBMIT, mod_role_ids=frozenset({MOD_ROLE}),
+                 stages_csv=csv_file, cars_csv=cars_file, check_updates=False)
+
+    def run():
+        store = Store(data_file, key=KEY)
+        Leaderboard(api, store, cfg, reader=fake_reader, checkpoint=store.save).run()
+        store.save()
+
+    def card_fields(message):
+        card = next(m for m in api.messages(SUBMIT)
+                    if (m.get("message_reference") or {}).get("message_id") == message["id"] and m["embeds"])
+        return card, {f["name"]: f["value"] for f in card["embeds"][0]["fields"]}
+
+    run()
+    gus = api.user_posts(GUS, image=OFFLINE_SHOT)
+    run()
+    card, fields = card_fields(gus)
+    check("offline screen read: right row despite the cursor bar, no class shown",
+          fields["Stage"] == "Greece · Elatia - Zeli" and fields["Time"] == "8:03.297"
+          and fields["Car"] == "Subaru - Impreza S3 - 1993" and fields["Class"] == "Not found")
+    api.user_posts(GUS, content="class A", reply_to=card["id"])
+    for emoji in ("🌵", "🌞", "✅"):
+        api.user_reacts(GUS, card["id"], emoji)
+    run()
+    run()
+    with open(cars_file, encoding="utf-8") as f:
+        learned = f.read()
+    check("a confirmed car and class is added to cars.csv", "Subaru - Impreza S3 - 1993,A" in learned)
+
+    hank = api.user_posts(HANK, image=OFFLINE_SHOT)
+    run()
+    _, fields = card_fields(hank)
+    check("the next member's card gets the class from cars.csv", fields["Class"] == "A")
+
+    short = api.user_posts(HANK, image=b"GREECE_SHORT")
+    run()
+    _, fields = card_fields(short)
+    check("a title read as just 'Elatia' warns that Elatia - Zeli is a different stage",
+          fields["Stage"] == "Greece · Elatia" and "`stage Greece · Elatia - Zeli`" in fields.get("Notes", ""))
 
 
 if __name__ == "__main__":

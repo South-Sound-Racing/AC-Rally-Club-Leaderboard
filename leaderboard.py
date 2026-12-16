@@ -74,6 +74,7 @@ class Config:
     submit_id: int
     mod_role_ids: frozenset
     stages_csv: str = "stages.csv"
+    cars_csv: str = "cars.csv"
     auto_add: bool = True
     catchup_days: int = 7
     board_size: int = 20
@@ -95,6 +96,7 @@ class Config:
             guild_id=need("GUILD_ID"), forum_id=need("FORUM_CHANNEL_ID"), submit_id=need("SUBMIT_CHANNEL_ID"),
             mod_role_ids=mods,
             stages_csv=os.getenv("STAGES_CSV", "stages.csv"),
+            cars_csv=os.getenv("CARS_CSV", "cars.csv"),
             auto_add=flag("AUTO_ADD_STAGES", "true"),
             catchup_days=int(os.getenv("CATCHUP_DAYS") or 7),
             board_size=int(os.getenv("BOARD_SIZE") or 20),
@@ -275,7 +277,59 @@ class Leaderboard:
         text = clean(text)
         if not text:
             return None
-        return close_match(text, self.store.known_cars()) or text
+        pool = list(dict.fromkeys(self.store.known_cars() + [car for car, _ in self.read_car_classes().values()]))
+        return close_match(text, pool) or text
+
+    # ------------------------------------------------------------ car classes
+    # Each car is always in the same class, so cars.csv remembers it. Some results
+    # screens have no Class column; the class then comes from this list. The list
+    # fills itself from confirmed submissions, and mods can edit it like stages.csv.
+
+    def read_car_classes(self) -> dict:
+        """{normalized car name: (car, class)} from cars.csv."""
+        path = self.cfg.cars_csv
+        if not os.path.exists(path):
+            return {}
+        out = {}
+        with open(path, encoding="utf-8-sig", newline="") as f:
+            for raw in csv.DictReader(f):
+                row = {(k or "").strip().lower(): clean(v) for k, v in raw.items()}
+                if row.get("car") and row.get("class"):
+                    out.setdefault(norm(row["car"]), (row["car"], row["class"]))
+        return out
+
+    def class_for_car(self, car: Optional[str]) -> Optional[str]:
+        known = self.read_car_classes()
+        if not car or not known:
+            return None
+        hit = known.get(norm(car)) or known.get(close_match(norm(car), known) or "")
+        return hit[1] if hit else None
+
+    def learn_car_class(self, car: Optional[str], car_class: Optional[str]):
+        """Add a car to cars.csv the first time it's confirmed with a class. Existing rows are never changed."""
+        if not car or not car_class or self.class_for_car(car):
+            return
+        path = self.cfg.cars_csv
+        new_file = not os.path.exists(path) or os.path.getsize(path) == 0
+        needs_newline = False
+        if not new_file:
+            with open(path, "rb") as f:
+                f.seek(-1, os.SEEK_END)
+                needs_newline = f.read(1) != b"\n"
+        with open(path, "a", encoding="utf-8", newline="") as f:
+            if new_file:
+                f.write("car,class\n")
+            elif needs_newline:
+                f.write("\n")
+            csv.writer(f, lineterminator="\n").writerow([car, car_class])
+        log.info("Learned car class: %s is %s", car, car_class)
+
+    def longer_stages(self, stage) -> list:
+        """Other stages in the same rally whose name starts with this one ('Elatia' -> 'Elatia - Zeli').
+        A title read that drops the end of the name lands on the shorter stage, so cards warn about it."""
+        base = norm(stage["stage"])
+        return [s["stage"] for s in self.store.all_stages()
+                if s["id"] != stage["id"] and s["rally"] == stage["rally"] and norm(s["stage"]).startswith(base + " ")]
 
     def read_stage_csv(self) -> list:
         path = self.cfg.stages_csv
@@ -516,13 +570,25 @@ class Leaderboard:
                    "another driver's name besides your own.")
             return
 
-        fields = dict(time_ms=parse_time(result.time or ""), car=self.match_car(result.car),
-                      car_class=clean(result.car_class), ocr_notes="\n".join(result.notes) or None)
+        notes = list(result.notes)
+        car = self.match_car(result.car)
+        car_class = clean(result.car_class)
+        listed = self.class_for_car(car)
+        if not car_class:
+            car_class = listed                       # this screen has no Class column
+        elif listed and norm(listed) != norm(car_class):
+            notes.append(f"The car list has {car} as {listed}, but the screen shows {car_class}. "
+                         f"Using {car_class}; a mod can fix cars.csv if the list is wrong.")
+        fields = dict(time_ms=parse_time(result.time or ""), car=car, car_class=car_class)
         row = self.match_stage(result.rally, result.stage)
         if row:
             fields.update(stage_id=row["id"], rally=row["rally"], stage=row["stage"])
+            for longer in self.longer_stages(row):
+                notes.append(f"{longer} is a different stage. If that's the one you drove, reply "
+                             f"`stage {row['rally']} · {longer}`.")
         elif result.rally and result.stage:
             fields.update(rally=result.rally, stage=result.stage)
+        fields["ocr_notes"] = "\n".join(notes) or None
         self.store.update_submission(sid, **fields)
 
         embed = self.card_embed(self.store.get_submission(sid))
@@ -681,8 +747,10 @@ class Leaderboard:
         else:
             stage = self.store.get_stage(sub["stage_id"])
 
-        res = self.log_entry(uid, stage, sub["time_ms"], sub["car"], sub["car_class"],
+        car_class = sub["car_class"] or self.class_for_car(sub["car"])
+        res = self.log_entry(uid, stage, sub["time_ms"], sub["car"], car_class,
                              conditions_text(sub["weather"], sub["daytime"]), data, image["filename"])
+        self.learn_car_class(sub["car"], car_class)
         self.store.update_submission(sid, status="logged", entry_id=res.entry_id, note=None)
         summary = f"Logged **{fmt_time(sub['time_ms'])}** on {stage_label(stage)}. You're P{res.rank} of {res.total}."
         if res.previous_ms is not None and sub["time_ms"] >= res.previous_ms:
@@ -760,6 +828,9 @@ class Leaderboard:
                     problems.append(f"`{value}` isn't a time I can read. Use the form 7:05.495.")
             elif key == "car":
                 changes["car"] = clean(value)
+                listed = self.class_for_car(changes["car"])
+                if listed and "car_class" not in changes:
+                    changes["car_class"] = listed            # a later `class` line still wins
             elif key == "class":
                 changes["car_class"] = None if value.strip().lower() in ("none", "-") else clean(value)
             elif key == "stage":
