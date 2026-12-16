@@ -19,7 +19,7 @@ CREATE TABLE meta (
 );
 INSERT INTO "meta" VALUES('updates_seen_date','1795100420');
 INSERT INTO "meta" VALUES('updates_checked_at','1797309635.5841098');
-INSERT INTO "meta" VALUES('cursor','1582604784517779568');
+INSERT INTO "meta" VALUES('cursor','1582608787582361682');
 INSERT INTO "meta" VALUES('standings_message_id','1582275773048291431');
 INSERT INTO "meta" VALUES('standings_hash','2b0ba96ec5bb273f');
 INSERT INTO "meta" VALUES('latest_change','{"user": "EPO5Eu0sLYMO2hQIx4tGPTHLg_M_O6md", "place": 1, "stage_id": 11, "gained": 3, "entry_id": 2}');
@@ -104,5 +104,6 @@ INSERT INTO "submissions" VALUES(4,1582599251257724970,'EPO5Eu0sLYMO2hQIx4tGPTHL
 INSERT INTO "submissions" VALUES(5,1582604393193144400,'0DcGaKrfeaNW6HyTBcB8KCmjj70Zklpw','cancelled',1582604784517779568,'ff8222dbd4751d47',NULL,13,'Greece','Elatia',NULL,NULL,NULL,NULL,'Couldn''t find your highlighted row.
 Elatia - Zeli is a different stage. If that''s the one you drove, reply `stage Greece · Elatia - Zeli`.
 Elatia Reverse is a different stage. If that''s the one you drove, reply `stage Greece · Elatia Reverse`.',NULL,1797392782,1797393726,'Dry','Day');
+INSERT INTO "submissions" VALUES(6,1582608787582361682,'0DcGaKrfeaNW6HyTBcB8KCmjj70Zklpw','pending',1582609031456100373,'2acd2deb39414d20',NULL,11,'Greece','Elatia - Zeli',425495,'Alpine - A110 1.8 - 1973','H2',NULL,NULL,NULL,1797393794,1797393796,NULL,NULL);
 CREATE INDEX idx_entries_stage ON entries (stage_id, user_id, time_ms);
 COMMIT;
