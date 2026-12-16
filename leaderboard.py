@@ -511,8 +511,9 @@ class Leaderboard:
             reject("I couldn't read that image. Try posting it again.")
             return
         if not result.is_result_screen:
-            reject("that doesn't look like the stage results screen. Post the screen with the "
-                   "Results tab open and your row (in red) visible.")
+            reject("that doesn't look like a stage results screen. Post a screenshot of the "
+       "finish screen's times table with your name showing. Make sure that you highlight "
+                   "another driver's name besides your own.")
             return
 
         fields = dict(time_ms=parse_time(result.time or ""), car=self.match_car(result.car),
