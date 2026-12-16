@@ -4,13 +4,16 @@ No API calls and no cost.
 
 How it works:
 1. Scale the screenshot so it is 1440 px tall (the UI scales with height).
-2. OCR the column header row to find where Car Model, Class, Penalty, Time and Diff sit.
-3. Find the player's row: it is the only row whose driver names are drawn in red.
-   Flags also contain red, so red blobs shaped like flags are ignored.
+2. OCR the column header row to find where each column sits. Some events show
+   Class, Penalty and Diff and some don't, so columns come from the headers found.
+3. Find the player's row: the only row whose driver names are bright red text.
+   Only a strip past the first flag is checked, so flag red is never counted,
+   and the menu cursor's dark red bar is ignored.
 4. OCR the car, class, penalty and time cells of that row.
 5. OCR the title line ("GREECE Elatia - Zeli") for the rally and stage.
 """
 
+import difflib
 import re
 from dataclasses import dataclass, field
 from typing import Optional
@@ -65,34 +68,77 @@ def _ocr_cell(img, x1, x2, y1, y2, config="--psm 7") -> str:
     return pytesseract.image_to_string(crop, config=config).strip()
 
 
-# Left edge of each column header at 1440p, measured from a real results screen.
-# The UI scales with screen height, so the spacing between columns is constant;
-# only the whole table may shift sideways (for example on ultrawide screens).
-COLUMN_X = {"pos": 170, "player": 429, "car": 1271, "model": 1316, "class": 1798,
-            "penalty": 1965, "time": 2128, "diff": 2282}
+# Column header words, in the order they appear left to right. Which ones show
+# depends on the event: offline single-class stages show only Pos, Player,
+# Car Model and Time, and the table spreads those out to fill the width. So the
+# columns are taken from where each header is actually found, never from fixed
+# offsets.
+COLUMN_ORDER = ["pos", "player", "car", "class", "penalty", "time", "diff"]
+# Header positions relative to Time in the full table, measured at 1440p.
+FULL_SPACING = {"class": -330, "penalty": -163, "time": 0, "diff": 154}
+TIME_WIDTH = 300  # room for the time cell when no Diff column follows it (1440p)
+
+
+def _header_key(text) -> Optional[str]:
+    """Map an OCR'd header word to its column, allowing one misread letter."""
+    word = re.sub(r"[^a-z]", "", text.lower())
+    if word in COLUMN_ORDER or word == "model":
+        return word
+    if len(word) >= 4:
+        m = difflib.get_close_matches(word, COLUMN_ORDER + ["model"], n=1, cutoff=0.8)
+        return m[0] if m else None
+    return None
 
 
 def _find_columns(img) -> Optional[dict]:
     y1, y2 = HEADER_BAND
-    band = cv2.cvtColor(img[y1:y2], cv2.COLOR_BGR2GRAY)
-    band = cv2.resize(band, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
-    d = pytesseract.image_to_data(band, config="--psm 11", output_type=pytesseract.Output.DICT)
-    found = {}
-    for text, left, top, height in zip(d["text"], d["left"], d["top"], d["height"]):
-        key = text.strip().lower().rstrip(".")
-        if key in COLUMN_X and key not in found:
-            found[key] = (left // 2, y1 + (top + height // 2) // 2)
-    # Need at least three headers that agree on where the table is.
-    shifts = sorted(x - COLUMN_X[k] for k, (x, _) in found.items())
-    if len(shifts) < 3:
+    gray = cv2.cvtColor(img[y1:y2], cv2.COLOR_BGR2GRAY)
+    gray = cv2.resize(gray, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+    # Two passes, plain and as black-on-white text, catch more headers than either alone.
+    clean = cv2.copyMakeBorder(255 - np.where(gray > 150, 255, 0).astype(np.uint8),
+                               20, 20, 20, 20, cv2.BORDER_CONSTANT, value=255)
+    hits = []
+    for page, off in ((gray, 0), (clean, 20)):
+        d = pytesseract.image_to_data(page, config="--psm 11", output_type=pytesseract.Output.DICT)
+        for text, left, top, height in zip(d["text"], d["left"], d["top"], d["height"]):
+            key = _header_key(text)
+            if key:
+                hits.append((key, (left - off) // 2, y1 + (top - off + height // 2) // 2))
+    if not hits:
         return None
-    shift = shifts[len(shifts) // 2]
-    agreeing = [k for k, (x, _) in found.items() if abs(x - COLUMN_X[k] - shift) < 25]
-    if len(agreeing) < 3:
+    # Scenery can produce a stray header word, so use the line where the most
+    # header words sit together and ignore anything off that line.
+    line_y = max((y for _, _, y in hits), key=lambda y: sum(abs(y - y2) <= 12 for _, _, y2 in hits))
+    words = {}
+    for key, x, y in hits:
+        if abs(y - line_y) <= 12 and key not in words:
+            words[key] = (x, y)
+    if "car" not in words and "model" in words:
+        x, y = words["model"]
+        words["car"] = (x - 45, y)
+    # Player, Car and Time must all be there, on one line, in the right order.
+    if not all(k in words for k in ("player", "car", "time")):
         return None
-    cols = {k: v + shift for k, v in COLUMN_X.items()}
-    ys = sorted(found[k][1] for k in agreeing)
-    cols["header_y"] = ys[len(ys) // 2]
+    ys = [words[k][1] for k in ("player", "car", "time")]
+    if max(ys) - min(ys) > 20:
+        return None
+    # The full table (Class, Penalty, Diff) always uses the same spacing, so a
+    # header OCR missed there can be filled in from the ones it did read.
+    if "diff" in words or "class" in words or "penalty" in words:
+        anchors = [words[k][0] - FULL_SPACING[k] for k in FULL_SPACING if k in words]
+        base = sorted(anchors)[len(anchors) // 2]
+        for k in FULL_SPACING:
+            if k not in words:
+                words[k] = (base + FULL_SPACING[k], words["time"][1])
+    present = [k for k in COLUMN_ORDER if k in words]
+    xs = [words[k][0] for k in present]
+    if xs != sorted(xs):
+        return None
+    cols = {k: words[k][0] for k in present}
+    # Each cell runs from its header to the next header on the right.
+    cols["edges"] = {k: (xs[i], xs[i + 1] if i + 1 < len(xs) else xs[i] + TIME_WIDTH)
+                     for i, k in enumerate(present)}
+    cols["header_y"] = sorted(ys)[1]
     return cols
 
 
@@ -108,7 +154,9 @@ def _find_player_row(img, cols) -> Optional[int]:
     y0 = cols["header_y"] + 25
     region = img[y0:, x1:x2].astype(int)
     b, g, r = region[:, :, 0], region[:, :, 1], region[:, :, 2]
-    red = (r > 110) & (r - np.maximum(g, b) > 50)
+    # The player's names are bright red text. The menu cursor paints a whole row
+    # dark red behind white text, which this deliberately does not count.
+    red = (r > 170) & (r - np.maximum(g, b) > 120)
 
     profile = red.sum(axis=1)
     best, best_score, start = None, 0, None
@@ -168,12 +216,19 @@ def read_results_screen(data: bytes) -> ScreenResult:
     else:
         y1, y2 = y - 24, y + 24
         pad = 10
-        car = _ocr_cell(img, cols["car"] - pad, cols["class"] - pad, y1, y2)
-        res.car = car or None
-        res.car_class = _ocr_cell(img, cols["class"] - pad, cols["penalty"] - pad, y1, y2) or None
-        res.penalty = _ocr_cell(img, cols["penalty"] - pad, cols["time"] - pad, y1, y2) or None
-        raw_time = _ocr_cell(img, cols["time"] - pad, cols["diff"] - pad, y1, y2,
-                             config="--psm 7 -c tessedit_char_whitelist=0123456789:.")
+
+        def cell(key, **kw):
+            if key not in cols["edges"]:
+                return None  # this event doesn't show that column
+            x1, x2 = cols["edges"][key]
+            return _ocr_cell(img, x1 - pad, x2 - pad, y1, y2, **kw) or None
+
+        car = cell("car")
+        # Tidy common misreads at low resolution: "$3" for "S3", stray edge marks.
+        res.car = re.sub(r"\$(?=\d)", "S", car).strip(" |_-—") if car else None
+        res.car_class = cell("class")
+        res.penalty = cell("penalty")
+        raw_time = cell("time", config="--psm 7 -c tessedit_char_whitelist=0123456789:.") or ""
         m = re.search(r"\d{1,2}:\d{2}\.\d{1,3}", raw_time)
         res.time = m.group(0) if m else None
         if res.time is None:

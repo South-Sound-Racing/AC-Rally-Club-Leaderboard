@@ -1,0 +1,54 @@
+"""
+Checks the screenshot reader on real results screens, at several resolutions.
+
+    python tests/test_screen_reader.py
+
+Needs Tesseract installed. Exits non-zero if any check fails.
+"""
+
+import os
+import sys
+
+import cv2
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, ROOT)
+
+from screen_reader import read_results_screen  # noqa: E402
+
+# (file, car, class, time). The offline screen has only Pos, Player, Car Model and
+# Time columns, and the menu cursor's red bar sits on another driver (row 15).
+SHOTS = [
+    ("greece_elatia_zeli_1440p.png", "Alpine - A110 1.8 - 1973", "H2", "07:05.495"),
+    ("greece_elatia_zeli_offline_1080p.png", "Subaru - Impreza S3 - 1993", None, "08:03.297"),
+]
+HEIGHTS = (None, 720, 1080, 1440, 2160)
+
+failures = 0
+
+
+def check(name, ok):
+    global failures
+    print(("PASS " if ok else "FAIL ") + name)
+    failures += not ok
+
+
+for file, car, car_class, time in SHOTS:
+    original = cv2.imread(os.path.join(ROOT, "test_screens", file))
+    for h in HEIGHTS:
+        img = original
+        if h:
+            w = round(original.shape[1] * h / original.shape[0])
+            interp = cv2.INTER_AREA if h < original.shape[0] else cv2.INTER_CUBIC
+            img = cv2.resize(original, (w, h), interpolation=interp)
+        r = read_results_screen(cv2.imencode(".png", img)[1].tobytes())
+        label = f"{file} at {h or 'original'}p"
+        check(f"{label}: is a results screen", r.is_result_screen)
+        check(f"{label}: stage", (r.rally, r.stage) == ("Greece", "Elatia - Zeli"))
+        check(f"{label}: car", r.car == car)
+        check(f"{label}: class", r.car_class == car_class)
+        check(f"{label}: time (not the cursor row's)", r.time == time)
+
+print(f"\n{failures} failed" if failures else "\nAll screen reader checks passed.")
+sys.exit(1 if failures else 0)
