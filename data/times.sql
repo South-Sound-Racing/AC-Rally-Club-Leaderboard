@@ -15,6 +15,7 @@ CREATE TABLE entries (
 INSERT INTO "entries" VALUES(2,11,'EPO5Eu0sLYMO2hQIx4tGPTHLg_M_O6md',483297,'Subaru - Impreza S3 - 1993',NULL,'Dry · Day',1582255891179380838,1582600651475525683,'https://discord.com/channels/1425926912693239900/1582255891179380838/1582600651475525683',1797391798);
 INSERT INTO "entries" VALUES(3,11,'0DcGaKrfeaNW6HyTBcB8KCmjj70Zklpw',425495,'Alpine - A110 1.8 - 1973','H2','Dry · Day',1582255891179380838,1582609281080102982,'https://discord.com/channels/1425926912693239900/1582255891179380838/1582609281080102982',1797393855);
 INSERT INTO "entries" VALUES(4,47,'0DcGaKrfeaNW6HyTBcB8KCmjj70Zklpw',857068,'Alpine - A110 1.8 - 1973','H2','Snow · Day',1583003787650400378,1583003790091624551,'https://discord.com/channels/1425926912693239900/1583003787650400378/1583003790091624551',1797487913);
+INSERT INTO "entries" VALUES(5,23,'0DcGaKrfeaNW6HyTBcB8KCmjj70Zklpw',871978,'Alpine - A110 1.8 - 1973','H2','Dry · Day',1582255936914063414,1583010316877299763,'https://discord.com/channels/1425926912693239900/1582255936914063414/1583010316877299763',1797489470);
 CREATE TABLE meta (
     key   TEXT PRIMARY KEY,
     value TEXT
@@ -23,8 +24,8 @@ INSERT INTO "meta" VALUES('updates_seen_date','1795100420');
 INSERT INTO "meta" VALUES('updates_checked_at','1797423545.941855');
 INSERT INTO "meta" VALUES('cursor','1583009827716726808');
 INSERT INTO "meta" VALUES('standings_message_id','1582275773048291431');
-INSERT INTO "meta" VALUES('standings_hash','f7d5215f5fd17b96');
-INSERT INTO "meta" VALUES('latest_change','{"user": "0DcGaKrfeaNW6HyTBcB8KCmjj70Zklpw", "place": 1, "stage_id": 47, "gained": 3, "entry_id": 4}');
+INSERT INTO "meta" VALUES('standings_hash','6a8e14d02dae9dfd');
+INSERT INTO "meta" VALUES('latest_change','{"user": "0DcGaKrfeaNW6HyTBcB8KCmjj70Zklpw", "place": 1, "stage_id": 23, "gained": 3, "entry_id": 5}');
 CREATE TABLE stages (
     id        INTEGER PRIMARY KEY,
     rally     TEXT NOT NULL,
@@ -109,6 +110,6 @@ Elatia - Zeli is a different stage. If that''s the one you drove, reply `stage G
 Elatia Reverse is a different stage. If that''s the one you drove, reply `stage Greece · Elatia Reverse`.',NULL,1797392782,1797393726,'Dry','Day');
 INSERT INTO "submissions" VALUES(6,1582608787582361682,'0DcGaKrfeaNW6HyTBcB8KCmjj70Zklpw','logged',1582609031456100373,'2acd2deb39414d20',NULL,11,'Greece','Elatia - Zeli',425495,'Alpine - A110 1.8 - 1973','H2',NULL,NULL,3,1797393794,1797393856,'Dry','Day');
 INSERT INTO "submissions" VALUES(7,1583003218185691178,'0DcGaKrfeaNW6HyTBcB8KCmjj70Zklpw','logged',1583003437354713190,'7e41d21a01afc8f2',NULL,47,'Sweden','Vargdsvdgen',857068,'Alpine - A110 1.8 - 1973','H2',NULL,NULL,4,1797487828,1797487914,'Snow','Day');
-INSERT INTO "submissions" VALUES(8,1583008384507052216,'0DcGaKrfeaNW6HyTBcB8KCmjj70Zklpw','pending',1583008713269182525,'4c77216d52edeccb',NULL,23,'Monte Carlo','La Bollène-Vésubie - Peïra Cava',871978,'Alpine - A110 1.8 - 1973','H2',NULL,NULL,NULL,1797489086,1797489400,NULL,NULL);
+INSERT INTO "submissions" VALUES(8,1583008384507052216,'0DcGaKrfeaNW6HyTBcB8KCmjj70Zklpw','logged',1583008713269182525,'4c77216d52edeccb',NULL,23,'Monte Carlo','La Bollène-Vésubie - Peïra Cava',871978,'Alpine - A110 1.8 - 1973','H2',NULL,NULL,5,1797489086,1797489471,'Dry','Day');
 CREATE INDEX idx_entries_stage ON entries (stage_id, user_id, time_ms);
 COMMIT;
