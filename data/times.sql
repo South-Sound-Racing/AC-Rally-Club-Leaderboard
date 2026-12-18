@@ -23,7 +23,7 @@ CREATE TABLE meta (
 );
 INSERT INTO "meta" VALUES('updates_seen_date','1795100420');
 INSERT INTO "meta" VALUES('updates_checked_at','1797518411.7414777');
-INSERT INTO "meta" VALUES('cursor','1583020224444366929');
+INSERT INTO "meta" VALUES('cursor','1583310162611933394');
 INSERT INTO "meta" VALUES('standings_message_id','1582275773048291431');
 INSERT INTO "meta" VALUES('standings_hash','963828bdf59f79cb');
 INSERT INTO "meta" VALUES('latest_change','{"user": "0DcGaKrfeaNW6HyTBcB8KCmjj70Zklpw", "place": 1, "stage_id": 1, "gained": 3, "entry_id": 6}');
@@ -113,5 +113,6 @@ INSERT INTO "submissions" VALUES(6,1582608787582361682,'0DcGaKrfeaNW6HyTBcB8KCmj
 INSERT INTO "submissions" VALUES(7,1583003218185691178,'0DcGaKrfeaNW6HyTBcB8KCmjj70Zklpw','logged',1583003437354713190,'7e41d21a01afc8f2',NULL,47,'Sweden','Vargdsvdgen',857068,'Alpine - A110 1.8 - 1973','H2',NULL,NULL,4,1797487828,1797487914,'Snow','Day');
 INSERT INTO "submissions" VALUES(8,1583008384507052216,'0DcGaKrfeaNW6HyTBcB8KCmjj70Zklpw','logged',1583008713269182525,'4c77216d52edeccb',NULL,23,'Monte Carlo','La Bollène-Vésubie - Peïra Cava',871978,'Alpine - A110 1.8 - 1973','H2',NULL,NULL,5,1797489086,1797489471,'Dry','Day');
 INSERT INTO "submissions" VALUES(9,1583020080978206833,'0DcGaKrfeaNW6HyTBcB8KCmjj70Zklpw','logged',1583020224444366929,'6eecd9aea6b09f56',NULL,1,'Alsace','Vallée de Munster Descente',406074,'Alpine - A110 1.8 - 1973','H2',NULL,NULL,6,1797491830,1797491923,'Snow','Day');
+INSERT INTO "submissions" VALUES(10,1583310162611933394,'0DcGaKrfeaNW6HyTBcB8KCmjj70Zklpw','pending',1583312718453280799,'f52216c2cb86af39',NULL,6,'Alsace','Sommet de Munster',200217,'Alpine - A110 1.8 - 1973','H2',NULL,NULL,NULL,1797561567,1797561569,NULL,NULL);
 CREATE INDEX idx_entries_stage ON entries (stage_id, user_id, time_ms);
 COMMIT;
