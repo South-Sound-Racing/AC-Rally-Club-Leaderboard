@@ -26,7 +26,7 @@ CREATE TABLE meta (
 );
 INSERT INTO "meta" VALUES('updates_seen_date','1795100420');
 INSERT INTO "meta" VALUES('updates_checked_at','1798012129.9805963');
-INSERT INTO "meta" VALUES('cursor','1583340018645074119');
+INSERT INTO "meta" VALUES('cursor','1585482850096914567');
 INSERT INTO "meta" VALUES('standings_message_id','1582275773048291431');
 INSERT INTO "meta" VALUES('standings_hash','c431880a1dc136ab');
 INSERT INTO "meta" VALUES('latest_change','{"user": "0DcGaKrfeaNW6HyTBcB8KCmjj70Zklpw", "place": 1, "stage_id": 6, "gained": 3, "entry_id": 7}');
@@ -119,5 +119,6 @@ INSERT INTO "submissions" VALUES(9,1583020080978206833,'0DcGaKrfeaNW6HyTBcB8KCmj
 INSERT INTO "submissions" VALUES(10,1583310162611933394,'0DcGaKrfeaNW6HyTBcB8KCmjj70Zklpw','logged',1583312718453280799,'f52216c2cb86af39',NULL,6,'Alsace','Sommet de Munster',200217,'Alpine - A110 1.8 - 1973','H2',NULL,NULL,7,1797561567,1797565927,'Wet','Day');
 INSERT INTO "submissions" VALUES(11,1583315661344739418,'0DcGaKrfeaNW6HyTBcB8KCmjj70Zklpw','logged',1583330969233006724,'771a58a21af79919',NULL,1,'Alsace','Vallée de Munster Descente',394922,'Alpine - A110 1.8 - 1973','H2',NULL,NULL,8,1797565918,1797568084,'Snow','Day');
 INSERT INTO "submissions" VALUES(12,1583339885652086884,'0DcGaKrfeaNW6HyTBcB8KCmjj70Zklpw','logged',1583340018645074119,'95ab723cbaf5b771',NULL,6,'Alsace','Sommet de Munster',195044,'Alpine - A110 1.8 - 1973','H2',NULL,NULL,9,1797568075,1797568147,'Snow','Day');
+INSERT INTO "submissions" VALUES(13,1585482850096914567,'Z1ZDSLBrSayBF8O5PF34nv3ajxgaJvnt','pending',1585552351740166185,'f7050b63832259f7',NULL,6,'Alsace','Sommet de Munster',176135,'Audi - Quattro Gr.4 - 1981',NULL,NULL,NULL,NULL,1798095537,1798095539,NULL,NULL);
 CREATE INDEX idx_entries_stage ON entries (stage_id, user_id, time_ms);
 COMMIT;
