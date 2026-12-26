@@ -29,7 +29,7 @@ CREATE TABLE meta (
 );
 INSERT INTO "meta" VALUES('updates_seen_date','1795100420');
 INSERT INTO "meta" VALUES('updates_checked_at','1798225862.9762342');
-INSERT INTO "meta" VALUES('cursor','1586257409372983327');
+INSERT INTO "meta" VALUES('cursor','1586286474121183333');
 INSERT INTO "meta" VALUES('standings_message_id','1582275773048291431');
 INSERT INTO "meta" VALUES('standings_hash','315844631f9c9ff5');
 INSERT INTO "meta" VALUES('latest_change','{"user": "Z1ZDSLBrSayBF8O5PF34nv3ajxgaJvnt", "place": 1, "stage_id": 49, "gained": 3, "entry_id": 12}');
@@ -128,5 +128,6 @@ INSERT INTO "submissions" VALUES(13,1585482850096914567,'Z1ZDSLBrSayBF8O5PF34nv3
 INSERT INTO "submissions" VALUES(14,1586235320712564997,'Z1ZDSLBrSayBF8O5PF34nv3ajxgaJvnt','logged',1586257049350569995,'dc659297cd0607e9',NULL,49,'Alsace','som on de Munster',169039,'Audi - Quattro Gr.4 - 1981','H1',NULL,NULL,12,1798263550,1798265980,'Snow','Day');
 INSERT INTO "submissions" VALUES(15,1586248048642625667,'0DcGaKrfeaNW6HyTBcB8KCmjj70Zklpw','pending',1586257077695946816,'6ba13309facdbeef','Still missing: stage. Reply to this card with the fix.',NULL,NULL,NULL,189311,'Lancia - Stratos HF - 1976','H1',NULL,NULL,NULL,1798263556,1798263817,'Snow','Day');
 INSERT INTO "submissions" VALUES(16,1586252419896184882,'0DcGaKrfeaNW6HyTBcB8KCmjj70Zklpw','logged',1586257105088815176,'7b0c2435656f00b4',NULL,48,'Ban','bag',388385,'Lancia - Stratos HF - 1976','H1',NULL,NULL,11,1798263562,1798263823,'Snow','Day');
+INSERT INTO "submissions" VALUES(17,1586286474121183333,'Z1ZDSLBrSayBF8O5PF34nv3ajxgaJvnt','pending',1586325529035018403,'7509709b3f94bed3',NULL,1,'Alsace','Vallée de Munster Descente',371784,'Audi - Quattro Gr.4 - 1981','H1',NULL,NULL,NULL,1798279876,1798279879,NULL,NULL);
 CREATE INDEX idx_entries_stage ON entries (stage_id, user_id, time_ms);
 COMMIT;
