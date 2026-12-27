@@ -21,8 +21,8 @@ INSERT INTO "entries" VALUES(7,6,'0DcGaKrfeaNW6HyTBcB8KCmjj70Zklpw',200217,'Alpi
 INSERT INTO "entries" VALUES(8,1,'0DcGaKrfeaNW6HyTBcB8KCmjj70Zklpw',394922,'Alpine - A110 1.8 - 1973','H2','Snow · Day',1582255848132968489,1583340048655323198,'https://discord.com/channels/1425926912693239900/1582255848132968489/1583340048655323198',1797568084);
 INSERT INTO "entries" VALUES(9,6,'0DcGaKrfeaNW6HyTBcB8KCmjj70Zklpw',195044,'Alpine - A110 1.8 - 1973','H2','Snow · Day',1582255855015952396,1583340310157594624,'https://discord.com/channels/1425926912693239900/1582255855015952396/1583340310157594624',1797568146);
 INSERT INTO "entries" VALUES(10,6,'Z1ZDSLBrSayBF8O5PF34nv3ajxgaJvnt',176135,'Audi - Quattro Gr.4 - 1981',NULL,'Dry · Day',1582255855015952396,1585668041541165059,'https://discord.com/channels/1425926912693239900/1582255855015952396/1585668041541165059',1798123120);
-INSERT INTO "entries" VALUES(11,48,'0DcGaKrfeaNW6HyTBcB8KCmjj70Zklpw',388385,'Lancia - Stratos HF - 1976','H1','Snow · Day',1586258185466159277,1586258188326539395,'https://discord.com/channels/1425926912693239900/1586258185466159277/1586258188326539395',1798263822);
-INSERT INTO "entries" VALUES(12,49,'Z1ZDSLBrSayBF8O5PF34nv3ajxgaJvnt',169039,'Audi - Quattro Gr.4 - 1981','H1','Snow · Day',1586267231195627648,1586267234840346674,'https://discord.com/channels/1425926912693239900/1586267231195627648/1586267234840346674',1798265979);
+INSERT INTO "entries" VALUES(11,1,'0DcGaKrfeaNW6HyTBcB8KCmjj70Zklpw',388385,'Lancia - Stratos HF - 1976','H1','Snow · Day',1586258185466159277,1586258188326539395,'https://discord.com/channels/1425926912693239900/1586258185466159277/1586258188326539395',1798263822);
+INSERT INTO "entries" VALUES(12,6,'Z1ZDSLBrSayBF8O5PF34nv3ajxgaJvnt',169039,'Audi - Quattro Gr.4 - 1981','H1','Snow · Day',1586267231195627648,1586267234840346674,'https://discord.com/channels/1425926912693239900/1586267231195627648/1586267234840346674',1798265979);
 INSERT INTO "entries" VALUES(13,1,'Z1ZDSLBrSayBF8O5PF34nv3ajxgaJvnt',371784,'Audi - Quattro Gr.4 - 1981','H1','Snow · Day',1582255848132968489,1586418122943107223,'https://discord.com/channels/1425926912693239900/1582255848132968489/1586418122943107223',1798301954);
 CREATE TABLE meta (
     key   TEXT PRIMARY KEY,
@@ -32,7 +32,7 @@ INSERT INTO "meta" VALUES('updates_seen_date','1795100420');
 INSERT INTO "meta" VALUES('updates_checked_at','1798315860.2628753');
 INSERT INTO "meta" VALUES('cursor','1586325529035018403');
 INSERT INTO "meta" VALUES('standings_message_id','1582275773048291431');
-INSERT INTO "meta" VALUES('standings_hash','2aedce9289c4af59');
+INSERT INTO "meta" VALUES('standings_hash','3e25be3fa80952ad');
 INSERT INTO "meta" VALUES('latest_change','{"user": "Z1ZDSLBrSayBF8O5PF34nv3ajxgaJvnt", "place": 1, "stage_id": 1, "gained": 3, "entry_id": 13}');
 CREATE TABLE stages (
     id        INTEGER PRIMARY KEY,
@@ -42,12 +42,12 @@ CREATE TABLE stages (
     aliases   TEXT,
     thread_id INTEGER NOT NULL
 , weather TEXT);
-INSERT INTO "stages" VALUES(1,'Alsace','Vallée de Munster Descente','Tarmac',NULL,1582255848132968489,'Dry|Wet|Snow');
+INSERT INTO "stages" VALUES(1,'Alsace','Vallée de Munster Descente','Tarmac','bag',1582255848132968489,'Dry|Wet|Snow');
 INSERT INTO "stages" VALUES(2,'Alsace','Vallée de Munster Montée','Tarmac',NULL,1582255849429147790,'Dry|Wet|Snow');
 INSERT INTO "stages" VALUES(3,'Alsace','Forêt de Munster','Tarmac',NULL,1582255850964389909,'Dry|Wet|Snow');
 INSERT INTO "stages" VALUES(4,'Alsace','Luttenbach près Munster','Tarmac',NULL,1582255852318884003,'Dry|Wet|Snow');
 INSERT INTO "stages" VALUES(5,'Alsace','Col du petit Ballon','Tarmac',NULL,1582255853719781457,'Dry|Wet|Snow');
-INSERT INTO "stages" VALUES(6,'Alsace','Sommet de Munster','Tarmac',NULL,1582255855015952396,'Dry|Wet|Snow');
+INSERT INTO "stages" VALUES(6,'Alsace','Sommet de Munster','Tarmac','som on de Munster',1582255855015952396,'Dry|Wet|Snow');
 INSERT INTO "stages" VALUES(7,'Alsace','Steigenbach','Tarmac',NULL,1582255855909212283,'Dry|Wet|Snow');
 INSERT INTO "stages" VALUES(8,'Alsace','Forêt de Saverne','Tarmac',NULL,1582255858283315344,'Dry|Wet|Snow');
 INSERT INTO "stages" VALUES(9,'Alsace','Obersteigen','Tarmac',NULL,1582255859495604245,'Dry|Wet|Snow');
@@ -88,9 +88,20 @@ INSERT INTO "stages" VALUES(43,'Wales','Afon Bidno - Severn','Gravel',NULL,15822
 INSERT INTO "stages" VALUES(44,'Wales','Severn - Afon Bidno','Gravel',NULL,1582256026642550956,'Dry|Wet|Snow');
 INSERT INTO "stages" VALUES(45,'Livigno','Main Circuit','Ice',NULL,1582256030312566897,NULL);
 INSERT INTO "stages" VALUES(46,'Livigno','Main Circuit Reverse','Ice',NULL,1582256032300666973,NULL);
-INSERT INTO "stages" VALUES(47,'Sweden','Vargdsvdgen',NULL,NULL,1583003787650400378,'Dry|Wet|Snow');
-INSERT INTO "stages" VALUES(48,'Ban','bag',NULL,NULL,1586258185466159277,'Dry|Wet|Snow');
-INSERT INTO "stages" VALUES(49,'Alsace','som on de Munster',NULL,NULL,1586267231195627648,'Dry|Wet|Snow');
+INSERT INTO "stages" VALUES(47,'Sweden','Vargåsvägen','Snow','Vargdsvdgen',1583003787650400378,'Dry|Wet|Snow');
+INSERT INTO "stages" VALUES(48,'Sweden','Vargåsvägen East','Snow',NULL,1586541254139846828,'Dry|Wet|Snow');
+INSERT INTO "stages" VALUES(49,'Sweden','Vargåsvägen West','Snow',NULL,1586541255112790138,'Dry|Wet|Snow');
+INSERT INTO "stages" VALUES(50,'Sweden','Vargåsvägen South','Snow',NULL,1586541256669003892,'Dry|Wet|Snow');
+INSERT INTO "stages" VALUES(51,'Sweden','Ransbysätter','Snow',NULL,1586541257784565945,'Dry|Wet|Snow');
+INSERT INTO "stages" VALUES(52,'Sweden','Ransbysätter - 12 km','Snow',NULL,1586541258594320528,'Dry|Wet|Snow');
+INSERT INTO "stages" VALUES(53,'Sweden','Ransbysätter West','Snow',NULL,1586541260041363487,'Dry|Wet|Snow');
+INSERT INTO "stages" VALUES(54,'Sweden','Ransbysätter South','Snow',NULL,1586541261354041479,'Dry|Wet|Snow');
+INSERT INTO "stages" VALUES(55,'Sweden','Yxtjärnshöjden - 12 km','Snow',NULL,1586541262964658348,'Dry|Wet|Snow');
+INSERT INTO "stages" VALUES(56,'Sweden','Yxtjärnshöjden - 7 km','Snow',NULL,1586541264113893511,'Dry|Wet|Snow');
+INSERT INTO "stages" VALUES(57,'Sweden','Yxtjärnshöjden East','Snow',NULL,1586541264940179517,'Dry|Wet|Snow');
+INSERT INTO "stages" VALUES(58,'Sweden','Gravendal','Snow',NULL,1586541297127391305,'Dry|Wet|Snow');
+INSERT INTO "stages" VALUES(59,'Sweden','Gravendal West','Snow',NULL,1586541297983037601,'Dry|Wet|Snow');
+INSERT INTO "stages" VALUES(60,'Sweden','Gravendal East','Snow',NULL,1586541298951659602,'Dry|Wet|Snow');
 CREATE TABLE submissions (
     id         INTEGER PRIMARY KEY,
     message_id INTEGER NOT NULL UNIQUE,
@@ -126,9 +137,9 @@ INSERT INTO "submissions" VALUES(10,1583310162611933394,'0DcGaKrfeaNW6HyTBcB8KCm
 INSERT INTO "submissions" VALUES(11,1583315661344739418,'0DcGaKrfeaNW6HyTBcB8KCmjj70Zklpw','logged',1583330969233006724,'771a58a21af79919',NULL,1,'Alsace','Vallée de Munster Descente',394922,'Alpine - A110 1.8 - 1973','H2',NULL,NULL,8,1797565918,1797568084,'Snow','Day');
 INSERT INTO "submissions" VALUES(12,1583339885652086884,'0DcGaKrfeaNW6HyTBcB8KCmjj70Zklpw','logged',1583340018645074119,'95ab723cbaf5b771',NULL,6,'Alsace','Sommet de Munster',195044,'Alpine - A110 1.8 - 1973','H2',NULL,NULL,9,1797568075,1797568147,'Snow','Day');
 INSERT INTO "submissions" VALUES(13,1585482850096914567,'Z1ZDSLBrSayBF8O5PF34nv3ajxgaJvnt','logged',1585552351740166185,'f7050b63832259f7',NULL,6,'Alsace','Sommet de Munster',176135,'Audi - Quattro Gr.4 - 1981',NULL,NULL,NULL,10,1798095537,1798123122,'Dry','Day');
-INSERT INTO "submissions" VALUES(14,1586235320712564997,'Z1ZDSLBrSayBF8O5PF34nv3ajxgaJvnt','logged',1586257049350569995,'dc659297cd0607e9',NULL,49,'Alsace','som on de Munster',169039,'Audi - Quattro Gr.4 - 1981','H1',NULL,NULL,12,1798263550,1798265980,'Snow','Day');
+INSERT INTO "submissions" VALUES(14,1586235320712564997,'Z1ZDSLBrSayBF8O5PF34nv3ajxgaJvnt','logged',1586257049350569995,'dc659297cd0607e9',NULL,6,'Alsace','som on de Munster',169039,'Audi - Quattro Gr.4 - 1981','H1',NULL,NULL,12,1798263550,1798265980,'Snow','Day');
 INSERT INTO "submissions" VALUES(15,1586248048642625667,'0DcGaKrfeaNW6HyTBcB8KCmjj70Zklpw','pending',1586257077695946816,'6ba13309facdbeef','Still missing: stage. Reply to this card with the fix.',NULL,NULL,NULL,189311,'Lancia - Stratos HF - 1976','H1',NULL,NULL,NULL,1798263556,1798263817,'Snow','Day');
-INSERT INTO "submissions" VALUES(16,1586252419896184882,'0DcGaKrfeaNW6HyTBcB8KCmjj70Zklpw','logged',1586257105088815176,'7b0c2435656f00b4',NULL,48,'Ban','bag',388385,'Lancia - Stratos HF - 1976','H1',NULL,NULL,11,1798263562,1798263823,'Snow','Day');
+INSERT INTO "submissions" VALUES(16,1586252419896184882,'0DcGaKrfeaNW6HyTBcB8KCmjj70Zklpw','logged',1586257105088815176,'7b0c2435656f00b4',NULL,1,'Ban','bag',388385,'Lancia - Stratos HF - 1976','H1',NULL,NULL,11,1798263562,1798263823,'Snow','Day');
 INSERT INTO "submissions" VALUES(17,1586286474121183333,'Z1ZDSLBrSayBF8O5PF34nv3ajxgaJvnt','logged',1586325529035018403,'7509709b3f94bed3',NULL,1,'Alsace','Vallée de Munster Descente',371784,'Audi - Quattro Gr.4 - 1981','H1',NULL,NULL,13,1798279876,1798301955,'Snow','Day');
 CREATE INDEX idx_entries_stage ON entries (stage_id, user_id, time_ms);
 COMMIT;
