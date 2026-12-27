@@ -43,6 +43,11 @@ class ScreenResult:
     penalty: Optional[str] = None
     time: Optional[str] = None
     notes: list = field(default_factory=list)
+    # Every reading of the title line, from several OCR passes. The bot picks the
+    # real stage that best fits all of them (Leaderboard.match_title), so one
+    # garbled pass can't create a junk stage. rally and stage above are just the
+    # best single reading, for display.
+    title_reads: list = field(default_factory=list)
 
 
 def _load(data: bytes) -> np.ndarray:
@@ -276,8 +281,62 @@ def read_results_screen(data: bytes) -> ScreenResult:
         if res.penalty:
             res.notes.append(f"Screen shows a penalty ({res.penalty}). Check the time includes it.")
 
-    res.rally, res.stage = _read_title(img)
+    res.title_reads = _title_reads(img)
+    res.rally, res.stage = _split_title(res.title_reads[0]) if res.title_reads else (None, None)
     return res
+
+
+# ---------------------------------------------------------------- title line
+# RapidOCR runs PaddleOCR's text recognition models through onnxruntime. It is far
+# better than Tesseract at thin game text over busy scenery (snow, sky, trees).
+# The title always sits on one known line, so only the recognizer runs (no text
+# finding step), which takes about 0.05 s per crop. Tesseract stays as a backup.
+
+_rapid = None
+
+
+def _rapid_engine():
+    global _rapid
+    if _rapid is None:
+        try:
+            from rapidocr import RapidOCR
+            _rapid = RapidOCR(params={"Global.log_level": "error"})
+        except Exception:  # not installed, or its model failed to load
+            _rapid = False
+    return _rapid or None
+
+
+# Crops of the title line at 1440p: (y1, y2, x1, x2). Slightly different framing
+# makes the recognizer drop different letters, which the matching then evens out.
+TITLE_CROPS = [(70, 180, 0, 1700), (85, 170, 0, 1700), (70, 180, 150, 1500)]
+
+
+def _title_reads(img) -> list:
+    reads = []
+    engine = _rapid_engine()
+    if engine is not None:
+        for y1, y2, x1, x2 in TITLE_CROPS:
+            try:
+                out = engine(img[y1:y2, x1:x2], use_det=False, use_cls=False, use_rec=True)
+            except Exception:
+                continue
+            for text, conf in zip(out.txts or (), out.scores or ()):
+                text = re.sub(r"\s+", " ", text).strip(" 十|")
+                if text and float(conf) >= 0.5:
+                    reads.append(text)
+    rally, stage = _read_title(img)  # Tesseract
+    if rally or stage:
+        reads.append(" ".join(x for x in (rally, stage) if x))
+    return list(dict.fromkeys(reads))
+
+
+def _split_title(text: str):
+    """'ALSACE Sommet de Munster' -> ('Alsace', 'Sommet de Munster')."""
+    words = text.split()
+    head = []
+    while words and words[0].isupper() and words[0].replace("-", "").isalpha():
+        head.append(words.pop(0))
+    return (" ".join(head).title() or None), (" ".join(words) or None)
 
 
 if __name__ == "__main__":

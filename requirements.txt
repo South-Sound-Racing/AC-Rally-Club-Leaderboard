@@ -3,3 +3,6 @@ pytesseract>=0.3.10
 opencv-python-headless>=4.8
 numpy>=1.24
 cryptography>=42
+rapidocr==3.10.1
+onnxruntime>=1.20
+rapidfuzz>=3.9

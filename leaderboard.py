@@ -22,6 +22,8 @@ import re
 import time
 import unicodedata
 from dataclasses import dataclass
+
+from rapidfuzz import fuzz
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -158,6 +160,32 @@ def stage_label(stage) -> str:
     return f"{stage['rally']} · {stage['stage']}"
 
 
+def squash(text) -> str:
+    """Letters and digits only, no accents or case: 'Vallée de Munster' -> 'valleedemunster'.
+    OCR often drops or adds spaces and dashes, so titles are compared without them."""
+    text = unicodedata.normalize("NFKD", text or "")
+    return re.sub(r"[^a-z0-9]", "", "".join(c for c in text if not unicodedata.combining(c)).lower())
+
+
+def title_score(read: str, target: str) -> float:
+    """0 to 100: how well one squashed title read supports one squashed 'rally stage' name.
+    Text after the name (scenery read as letters) is free. Letters of the name that
+    are missing from the read cost."""
+    if not read or not target:
+        return 0.0
+    if len(read) <= len(target):
+        return fuzz.ratio(read, target)
+    return fuzz.partial_ratio(target, read)
+
+
+def text_after(name: str, read: str) -> Optional[str]:
+    """What a squashed read says after the part that matches name, or None if it doesn't contain name."""
+    al = fuzz.partial_ratio_alignment(name, read)
+    if al is None or al.score < 85:
+        return None
+    return read[al.dest_end:]
+
+
 def stage_names(stage) -> list:
     return [stage["stage"]] + [a for a in (stage["aliases"] or "").split("|") if a.strip()]
 
@@ -279,6 +307,64 @@ class Leaderboard:
                 words = words[:-1]
                 continue
             return None
+
+    # Lowest score (0 to 100) for a screenshot's title to count as a known stage.
+    # Correct matches on real screenshots score 96 to 100. Below this, the card
+    # asks the poster to type the stage instead of guessing.
+    TITLE_MATCH_MIN = 80
+
+    def match_title(self, reads: list):
+        """Pick the known stage that best fits a screenshot's title reads.
+
+        Returns (stage or None, notes). Screenshot reads only ever pick from the
+        stages already known, so a garbled read can't create a junk stage. New
+        stages come from a member typing the name (`stage Rally · Name`).
+        """
+        stages = self.store.all_stages()
+        if not reads or not stages:
+            return None, []
+        targets = [(st, squash(f"{st['rally']} {name}")) for st in stages for name in stage_names(st)]
+        squashed = [squash(r) for r in reads if squash(r)]
+        best = {}
+        for st, t in targets:
+            sc = max(title_score(r, t) for r in squashed)
+            if sc > best.get(st["id"], (-1, None))[0]:
+                best[st["id"]] = (sc, st)
+        ranked = sorted(best.values(), key=lambda x: -x[0])
+        top = ranked[0][0]
+        if top < self.TITLE_MATCH_MIN:
+            return None, [f"Couldn't tell which stage this is (the title read as \"{reads[0]}\"). "
+                          "Reply with it, like `stage Greece · Elatia - Zeli`."]
+        # Near ties go to the longer name: a read of "Elatia - Zeli" also matches "Elatia" perfectly.
+        pick = max((x for x in ranked if x[0] >= top - 1), key=lambda x: len(squash(x[1]["stage"])))[1]
+        # Then step up to a longer name when the text after the short name looks like its
+        # extra words ("Rlverse" ~ "Reverse") rather than scenery ("ee").
+        while True:
+            base = squash(f"{pick['rally']} {pick['stage']}")
+            step = None
+            for sc, st in ranked:
+                full = squash(f"{st['rally']} {st['stage']}")
+                if st["id"] == pick["id"] or st["rally"] != pick["rally"] or not full.startswith(base):
+                    continue
+                ext = full[len(base):]
+                for r in squashed:
+                    rest = text_after(base, r)
+                    if rest:
+                        sim = max(fuzz.ratio(ext, rest[:n]) for n in range(max(1, len(ext) - 2), len(ext) + 2))
+                        if sim >= 60 and (step is None or sim > step[0]):
+                            step = (sim, st)
+            if step is None:
+                break
+            pick = step[1]
+        notes = []
+        # A stage from a new game update that starts like a known one ("Vargåsvägen North")
+        # shows up as clear extra text after the match in most reads.
+        base = squash(f"{pick['rally']} {pick['stage']}")
+        extra = [r for r in squashed if len(text_after(base, r) or "") >= 4]
+        if len(extra) * 2 > len(squashed):
+            notes.append(f"The title seemed to say more than {pick['stage']} (\"{reads[0]}\"). If this is a new "
+                         f"stage, reply with its name, like `stage {pick['rally']} · Full Stage Name`.")
+        return pick, notes
 
     def match_stage_text(self, text: str):
         """Typed text like 'Greece · Elatia - Zeli' or just 'Elatia - Zeli'."""
@@ -595,14 +681,16 @@ class Leaderboard:
             notes.append(f"The car list has {car} as {listed}, but the screen shows {car_class}. "
                          f"Using {car_class}; a mod can fix cars.csv if the list is wrong.")
         fields = dict(time_ms=parse_time(result.time or ""), car=car, car_class=car_class)
-        row = self.match_stage(result.rally, result.stage)
+        reads = list(getattr(result, "title_reads", None) or [])
+        if not reads and (result.rally or result.stage):
+            reads = [" ".join(x for x in (result.rally, result.stage) if x)]
+        row, title_notes = self.match_title(reads)
+        notes.extend(title_notes)
         if row:
             fields.update(stage_id=row["id"], rally=row["rally"], stage=row["stage"])
             for longer in self.longer_stages(row):
                 notes.append(f"{longer} is a different stage. If that's the one you drove, reply "
                              f"`stage {row['rally']} · {longer}`.")
-        elif result.rally and result.stage:
-            fields.update(rally=result.rally, stage=result.stage)
         fields["ocr_notes"] = "\n".join(notes) or None
         self.store.update_submission(sid, **fields)
 
@@ -1042,10 +1130,12 @@ class Leaderboard:
                     continue  # skip announcements that aren't game updates (sales, events)
                 line = f"📣 **AC Rally news: [{item.get('title', 'New update')}]({item.get('url', '')})**\n"
                 if re.search(r"\bstages?\b", text):
-                    line += ("This one mentions stages. Any new stage gets its own leaderboard the first time "
-                             "someone posts a result on it, so go set the first time!")
+                    line += ("This one mentions stages. The first time you post a result on a new stage, the bot "
+                             "will ask you to reply with its name, and it gets its own leaderboard from then on. "
+                             "Go set the first time!")
                 else:
-                    line += "New stages get their own leaderboard automatically the first time someone posts a result."
+                    line += ("If it adds stages, the first person to post a result on one replies with its name "
+                             "and it gets its own leaderboard.")
                 self.api.send_message(self.cfg.submit_id, content=line)
                 self.store.set_meta("updates_seen_date", item.get("date", 0))
         self.store.set_meta("updates_checked_at", time.time())

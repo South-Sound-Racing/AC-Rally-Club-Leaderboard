@@ -36,11 +36,14 @@ with open(os.path.join(ROOT, "test_screens", "greece_elatia_zeli_1440p.png"), "r
     GREECE_SHOT = f.read()
 with open(os.path.join(ROOT, "test_screens", "greece_elatia_zeli_offline_1080p.png"), "rb") as f:
     OFFLINE_SHOT = f.read()  # no Class column, menu cursor on another driver's row
+with open(os.path.join(ROOT, "stages.csv"), encoding="utf-8") as _f:
+    N_STAGES = sum(1 for _ in csv.DictReader(_f))
+
 FAKE_SHOTS = {  # stand-ins for screenshots we don't have, decoded by fake_reader
     b"GREECE_SHORT": ScreenResult(True, "Greece", "Elatia", "Alpine - A110 1.8 - 1973", "H2", None, "07:05.495"),
-    b"SWEDEN_SPRINT": ScreenResult(True, "Sweden", "Vargasen Sprint", "Lancia - Delta S4 - 1986", "B", None, "03:01.250"),
-    b"SWEDEN_TYPO": ScreenResult(True, "Sweden", "Vargasen Sprlnt", "Lancia - Delta S4 - 1986", "B", None, "02:59.100"),
-    b"SWEDEN_LONG": ScreenResult(True, "Sweden", "Vargasen Sprint Long", "Lancia - Delta S4 - 1986", "B", None, "05:10.000"),
+    b"PORTUGAL_SPRINT": ScreenResult(True, "Portugal", "Fafe Sprint", "Lancia - Delta S4 - 1986", "B", None, "03:01.250"),
+    b"PORTUGAL_TYPO": ScreenResult(True, "Portugal", "Fafe Sprlnt", "Lancia - Delta S4 - 1986", "B", None, "02:59.100"),
+    b"PORTUGAL_LONG": ScreenResult(True, "Portugal", "Fafe Sprint Long", "Lancia - Delta S4 - 1986", "B", None, "05:10.000"),
     b"GREECE_FAST": ScreenResult(True, "Greece", "Elatia - Zeli", "Fiat - 124 Abarth Rally 16V - 1974", "H2", None, "07:01.000"),
     b"NOT_RESULTS": ScreenResult(False),
 }
@@ -111,7 +114,7 @@ def main():
 
     # ---------------------------------------------------------------- run 1: first ever run
     s = run()
-    check("first run creates one forum post per stage in stages.csv (46)", len(api.threads) == 46)
+    check(f"first run creates one forum post per stage in stages.csv ({N_STAGES})", len(api.threads) == N_STAGES)
     elatia = thread_named("Greece · Elatia - Zeli")
     check("Greece post gets the Greece and Gravel tags", len(api.threads[elatia]["applied_tags"]) == 2)
     check("first Steam check records the latest news without announcing it",
@@ -162,7 +165,7 @@ def main():
     st = standings[0]["embeds"][0] if standings else {}
     check("overall standings posted in the leaderboard channel", len(standings) == 1
           and f"` 1.` **3 pts** <@{ALICE}> · 🥇1" in st["description"])
-    check("standings show how many stages have times", st["footer"]["text"].startswith("1 of 46 stages have times posted"))
+    check("standings show how many stages have times", st["footer"]["text"].startswith(f"1 of {N_STAGES} stages have times posted"))
     check("latest change line names the driver, place, stage and points",
           st["fields"][0]["value"] == f"<@{ALICE}> took P1 on Greece · Elatia - Zeli (+3 points)")
     before = len(api.messages(elatia))
@@ -171,22 +174,29 @@ def main():
     check("next run doesn't log it again", len(api.messages(elatia)) == before and s._one("SELECT COUNT(*) n FROM entries")["n"] == 1)
 
     # ---------------------------------------------------------------- runs 5-6: a stage that isn't on the list yet
-    dave_shot = api.user_posts(DAVE, image=b"SWEDEN_SPRINT")
+    dave_shot = api.user_posts(DAVE, image=b"PORTUGAL_SPRINT")
     s = run()
     dave_card = int(card_for(dave_shot)["id"])
-    check("unknown stage flagged as new on the card", "New stage" in card_for(dave_shot)["embeds"][0]["fields"][0]["value"])
+    fields = {f["name"]: f["value"] for f in card_for(dave_shot)["embeds"][0]["fields"]}
+    check("a title that matches no known stage never becomes a stage by itself",
+          "Couldn't tell which stage" in fields.get("Notes", "") and "Fafe" not in fields["Stage"]
+          and len(api.threads) == N_STAGES)
+    api.user_posts(DAVE, content="stage Portugal · Fafe Sprint", reply_to=dave_card)
+    s = run()
+    check("typing an unknown stage name marks it as new on the card",
+          "New stage" in card_for(dave_shot)["embeds"][0]["fields"][0]["value"])
     check("a stage nobody has listed yet offers snow too",
           "⛄" in [r["emoji"]["name"] for r in card_for(dave_shot)["reactions"]])
     api.user_reacts(DAVE, dave_card, "⛄")
     api.user_reacts(DAVE, dave_card, "🌞")
     api.user_reacts(DAVE, dave_card, "✅")
     s = run()
-    sweden = thread_named("Sweden · Vargasen Sprint")
-    check("confirming creates the new stage's leaderboard", "3:01.250" in board_text(sweden))
+    fafe = thread_named("Portugal · Fafe Sprint")
+    check("confirming creates the new stage's leaderboard", "3:01.250" in board_text(fafe))
     with open(csv_file, encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
     check("new stage written back to stages.csv, offering every weather",
-          rows[-1]["stage"] == "Vargasen Sprint" and rows[-1]["weather"] == "Dry|Wet|Snow" and len(rows) == 47)
+          rows[-1]["stage"] == "Fafe Sprint" and rows[-1]["weather"] == "Dry|Wet|Snow" and len(rows) == N_STAGES + 1)
 
     # Someone beats Alice on Greece: she drops to 2nd, the newcomer takes 1st.
     bob_fast = api.user_posts(BOB, image=b"GREECE_FAST")
@@ -203,13 +213,15 @@ def main():
           any(f"` 3.` **2 pts** <@{ALICE}> · 🥈1" in l for l in lines))
     check("latest change follows the newest top three move",
           st["fields"][0]["value"] == f"<@{BOB}> took P1 on Greece · Elatia - Zeli (+3 points)")
-    check("standings footer counts both stages", st["footer"]["text"].startswith("2 of 47 stages have times posted"))
+    check("standings footer counts both stages", st["footer"]["text"].startswith(f"2 of {N_STAGES + 1} stages have times posted"))
 
-    erin_shot = api.user_posts(ERIN, image=b"SWEDEN_TYPO")        # OCR misread of the same stage
-    gus_shot = api.user_posts(GUS, image=b"SWEDEN_LONG")          # a different, longer layout
+    erin_shot = api.user_posts(ERIN, image=b"PORTUGAL_TYPO")        # OCR misread of the same stage
+    gus_shot = api.user_posts(GUS, image=b"PORTUGAL_LONG")          # a different, longer layout
     s = run()
-    check("misread name matches the existing stage", card_for(erin_shot)["embeds"][0]["fields"][0]["value"] == "Sweden · Vargasen Sprint")
-    check("a longer layout name is NOT swallowed by a shorter one", "New stage" in card_for(gus_shot)["embeds"][0]["fields"][0]["value"])
+    check("misread name matches the existing stage", card_for(erin_shot)["embeds"][0]["fields"][0]["value"] == "Portugal · Fafe Sprint")
+    gus_fields = {f["name"]: f["value"] for f in card_for(gus_shot)["embeds"][0]["fields"]}
+    check("a longer, unknown layout name gets a 'new stage?' note instead of silently matching",
+          "seemed to say more than Fafe Sprint" in gus_fields.get("Notes", ""))
 
     # ---------------------------------------------------------------- run 7: problems the card catches
     erin_card = int(card_for(erin_shot)["id"])
@@ -233,29 +245,29 @@ def main():
     # ---------------------------------------------------------------- run 8: rename and merge via stages.csv
     with open(csv_file, encoding="utf-8") as f:
         text = f.read()
-    text = text.replace("Sweden,Vargasen Sprint,,Dry|Wet|Snow,", "Sweden,Vargåsen Sprint,Snow,Dry|Snow,Vargasen Sprint")
+    text = text.replace("Portugal,Fafe Sprint,,Dry|Wet|Snow,", "Portugal,Fafé Sprint,Snow,Dry|Snow,Fafe Sprint")
     with open(csv_file, "w", encoding="utf-8") as f:
         f.write(text)
     s = run()
-    check("alias in stages.csv renames the stage in place", api.threads[sweden]["name"] == "Sweden · Vargåsen Sprint"
-          and len(api.threads) == 47)
+    check("alias in stages.csv renames the stage in place", api.threads[fafe]["name"] == "Portugal · Fafé Sprint"
+          and len(api.threads) == N_STAGES + 1)
     # A duplicate post: a mod added the same stage under a misspelled name...
     with open(csv_file, "a", encoding="utf-8") as f:
-        f.write("Sweden,Vargasen Sprnt,Snow,,\n")
+        f.write("Portugal,Fafe Sprnt,Snow,,\n")
     s = run()
-    dup = thread_named("Sweden · Vargasen Sprnt")
+    dup = thread_named("Portugal · Fafe Sprnt")
     # ...then fixes it: delete that row, list the misspelling as an alias.
     with open(csv_file, encoding="utf-8") as f:
-        text = f.read().replace("Sweden,Vargasen Sprnt,Snow,,\n", "")
-    text = text.replace("Sweden,Vargåsen Sprint,Snow,Dry|Snow,Vargasen Sprint",
-                        "Sweden,Vargåsen Sprint,Snow,Dry|Snow,Vargasen Sprint|Vargasen Sprnt")
+        text = f.read().replace("Portugal,Fafe Sprnt,Snow,,\n", "")
+    text = text.replace("Portugal,Fafé Sprint,Snow,Dry|Snow,Fafe Sprint",
+                        "Portugal,Fafé Sprint,Snow,Dry|Snow,Fafe Sprint|Fafe Sprnt")
     with open(csv_file, "w", encoding="utf-8") as f:
         f.write(text)
     s = run()
     check("alias pointing at a second stage merges it and locks its post",
-          api.threads[dup]["locked"] and len(s.all_stages()) == 47)
+          api.threads[dup]["locked"] and len(s.all_stages()) == N_STAGES + 1)
     check("weather list from stages.csv applied to the stage",
-          next(x for x in s.all_stages() if x["stage"] == "Vargåsen Sprint")["weather"] == "Dry|Snow")
+          next(x for x in s.all_stages() if x["stage"] == "Fafé Sprint")["weather"] == "Dry|Snow")
     wet_fix = api.user_posts(ERIN, content="weather wet\ntime night", reply_to=erin_card)
     s = run()
     erin_fields = {f["name"]: f["value"] for f in card_for(erin_shot)["embeds"][0]["fields"]}
@@ -274,7 +286,7 @@ def main():
     replies = [m["content"] + str(m.get("embeds")) for m in api.messages(SUBMIT)][-8:]
     check("non-mod can't remove", any("only mods" in r for r in replies))
     check("!mytimes lists PBs", any("Greece · Elatia - Zeli" in r and "7:05.495" in r for r in replies))
-    check("mod !remove deletes the entry and its proof post", s.get_entry(2) is None and "3:01.250" not in board_text(sweden))
+    check("mod !remove deletes the entry and its proof post", s.get_entry(2) is None and "3:01.250" not in board_text(fafe))
     check("!refresh redraws boards even in archived threads", not api.threads[elatia]["archived"])
 
     # ---------------------------------------------------------------- run 10: expiry, deleted screenshot, crash recovery
@@ -425,7 +437,7 @@ def stage_matching_checks():
         ("Greece", "Elatia", "Elatia"),                        # the shorter stage is still its own stage
         ("Grecce", "Zeli - Elatia", "Zeli - Elatia"),
         ("Monte Carlo", "Turini - Peira Cava", "Turini - Peïra Cava"),
-        ("Sweden", "Vargasen Sprint", None),                   # not on the list yet: a new stage
+        ("Portugal", "Fafe Sprint", None),                   # not on the list yet: a new stage
     ]:
         hit = bot.match_stage(rally, read)
         check(f"'{read}' matches {expected or 'nothing (new stage)'}", (hit and hit["stage"]) == expected)
