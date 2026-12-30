@@ -29,7 +29,7 @@ CREATE TABLE meta (
     value TEXT
 );
 INSERT INTO "meta" VALUES('updates_seen_date','1795100420');
-INSERT INTO "meta" VALUES('updates_checked_at','1798506736.5024242');
+INSERT INTO "meta" VALUES('updates_checked_at','1798599016.1869004');
 INSERT INTO "meta" VALUES('cursor','1586325529035018403');
 INSERT INTO "meta" VALUES('standings_message_id','1582275773048291431');
 INSERT INTO "meta" VALUES('standings_hash','3e25be3fa80952ad');
